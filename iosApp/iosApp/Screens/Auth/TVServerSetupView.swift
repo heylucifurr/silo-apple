@@ -157,7 +157,9 @@ struct TVServerSetupView: View {
 
             MarqueeTVField(
                 systemImage: "globe",
-                placeholder: "media.example.com",
+                // A build that ships an address shows it here, so the way back
+                // in is one press rather than typing the host from the remote.
+                placeholder: DefaultServer.host,
                 text: $viewModel.host,
                 focus: $focusedField,
                 equals: .host,
