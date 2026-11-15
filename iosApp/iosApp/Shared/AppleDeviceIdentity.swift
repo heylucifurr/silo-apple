@@ -162,7 +162,8 @@ struct AppleDeviceIdentity: Sendable {
 }
 
 extension AppleDeviceIdentity {
-    /// The device + client identity headers every WeFlix request carries.
+    /// The device + client identity headers every weflix request carries, and
+    /// the language the app shows.
     /// Kept here so no call site drifts from the others; empty values are
     /// omitted rather than sent as blank headers.
     func applyHeaders(to request: inout URLRequest) {
@@ -185,5 +186,6 @@ extension AppleDeviceIdentity {
                 request.setValue(value, forHTTPHeaderField: prefix + suffix)
             }
         }
+        AppLanguage.applyHeader(to: &request)
     }
 }

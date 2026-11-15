@@ -7,16 +7,21 @@ struct WatchlistView: View {
     var focusRequest: Int
     var isTopMenuFocused: Bool
     var onTopMenuFocusRequest: (() -> Void)?
+    /// Set when the list is a page of the iPhone For You tab.
+    var dockPage: PersonalListDockPage?
 
     @State private var items: [BrowseItem] = []
     @State private var isLoading = false
     @State private var error: ErrorState?
+    /// Counts loads, so a reply overtaken by a later load is dropped.
+    @State private var loadGeneration = 0
     @State private var uiCustomization = UICustomizationPreferences.shared
     #if os(iOS)
     @State private var selectedSection: PersonalMediaSection = .movies
     #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.horizontalSizeClass) private var hSize
+    @Environment(\.locale) private var locale
 
     #if os(tvOS)
     @FocusState private var focusedContentId: String?
@@ -42,8 +47,10 @@ struct WatchlistView: View {
         usesTVTopMenu: Bool = false,
         focusRequest: Int = 0,
         isTopMenuFocused: Bool = false,
-        onTopMenuFocusRequest: (() -> Void)? = nil
+        onTopMenuFocusRequest: (() -> Void)? = nil,
+        dockPage: PersonalListDockPage? = nil
     ) {
+        self.dockPage = dockPage
         self.showsNavigationTitle = showsNavigationTitle
         self.usesTVTopMenu = usesTVTopMenu
         self.focusRequest = focusRequest
@@ -64,34 +71,42 @@ struct WatchlistView: View {
                     .tvPageFocusOwner(
                         focusRequest: focusRequest,
                         isTopMenuFocused: isTopMenuFocused,
-                        accessibilityLabel: "Loading watchlist",
+                        accessibilityLabel: AppLanguage.string(.personalWatchlistLoading, locale: locale),
                         onMoveUp: onTopMenuFocusRequest
                     )
                 #endif
             } else {
                 EmptyStateView(
                     icon: "bookmark",
-                    title: "Watchlist is empty",
-                    subtitle: "Tap the bookmark icon on any item to add it here"
+                    title: AppLanguage.string(.personalWatchlistEmpty, locale: locale),
+                    subtitle: AppLanguage.string(.personalWatchlistEmptyTapHint, locale: locale)
                 )
                 #if os(tvOS)
                 .tvPageFocusOwner(
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
-                    accessibilityLabel: "Watchlist is empty",
+                    accessibilityLabel: AppLanguage.string(.personalWatchlistEmpty, locale: locale),
                     onMoveUp: onTopMenuFocusRequest
                 )
                 #endif
             }
         }
         .weFlixPageBackground()
-        .modifier(PersonalListNavigationChrome(title: showsNavigationTitle ? "Watchlist" : nil))
+        .modifier(PersonalListNavigationChrome(title: showsNavigationTitle ? .personalWatchlistTitle : nil))
         .task {
             await loadWatchlist()
         }
         .refreshable {
             await loadWatchlist()
         }
+        #if os(iOS)
+        .onChange(of: dockPage?.reloadRequest) {
+            Task { await loadWatchlist() }
+        }
+        .onChange(of: dockCount, initial: true) {
+            dockPage?.onCount(dockCount)
+        }
+        #endif
         #if os(tvOS)
         .onChange(of: items.map(\.contentId)) { _, _ in applyFocusRequest(focusRequest) }
         #endif
@@ -105,7 +120,9 @@ struct WatchlistView: View {
         ScrollView {
             VStack(spacing: 16) {
                 let visibleItems = filteredIOSItems
-                IOSPersonalMediaSectionPicker(selection: $selectedSection)
+                if dockPage == nil {
+                    IOSPersonalMediaSectionPicker(selection: $selectedSection)
+                }
 
                 if visibleItems.isEmpty {
                     iosSelectedSectionEmptyState
@@ -121,6 +138,7 @@ struct WatchlistView: View {
             .padding(WeFlixTheme.padding)
         }
         .reportsPageChromeScroll()
+        .scrollsToTopOnLibraryDockRequest()
         #else
         ScrollView {
             LazyVGrid(columns: columns, spacing: 16) {
@@ -140,6 +158,7 @@ struct WatchlistView: View {
                         },
                         playAction: playAction(for: item),
                         contentId: item.contentId,
+                        detailSeedSource: .browse(item),
                         onUserStateChanged: { state in
                             guard !state.inWatchlist else { return }
                             withAnimation {
@@ -161,7 +180,7 @@ struct WatchlistView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 40) {
                 if usesTVTopMenu {
-                    Text("Watchlist")
+                    Text(.personalWatchlistTitle)
                         .font(.system(size: 64, weight: .bold))
                         .foregroundStyle(Color.weFlixOnSurface)
                 }
@@ -184,6 +203,7 @@ struct WatchlistView: View {
                             playAction: playAction(for: item),
                             focusedItemId: $focusedContentId,
                             contentId: item.contentId,
+                            detailSeedSource: .browse(item),
                             cardWidthOverride: tvCardWidthOverride,
                             onUserStateChanged: { state in
                                 guard !state.inWatchlist else { return }
@@ -228,16 +248,33 @@ struct WatchlistView: View {
     }
     #elseif os(iOS)
     private var filteredIOSItems: [BrowseItem] {
-        items.filter(selectedSection.includes)
+        if let dockPage { return items.filter(dockPage.filter.includes) }
+        return items.filter(selectedSection.includes)
+    }
+
+    /// Movies or TV Shows, whichever the picker or the dock narrows to.
+    private var iosShowsMovies: Bool {
+        if let dockPage { return dockPage.filter == .movies }
+        return selectedSection == .movies
+    }
+
+    /// The count for the For You tab's header; nil until the list loads.
+    private var dockCount: Int? {
+        guard dockPage != nil, !items.isEmpty || (!isLoading && error == nil) else { return nil }
+        return filteredIOSItems.count
     }
 
     private var iosSelectedSectionEmptyState: some View {
-        ContentUnavailableView(
-            "No Watchlist \(selectedSection.rawValue)",
-            systemImage: selectedSection == .movies ? "film" : "tv",
-            description: Text("Add titles from a detail page and they will appear here.")
-        )
+        ContentUnavailableView {
+            Label(iosEmptyTitle, systemImage: iosShowsMovies ? "film" : "tv")
+        } description: {
+            Text(.personalWatchlistEmptyBody)
+        }
         .frame(maxWidth: .infinity, minHeight: 360)
+    }
+
+    private var iosEmptyTitle: LocalizedStringResource {
+        iosShowsMovies ? .personalWatchlistEmptyMoviesTitle : .personalWatchlistEmptyTvShowsTitle
     }
     #endif
 
@@ -257,6 +294,8 @@ struct WatchlistView: View {
     }
 
     private func loadWatchlist() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         if items.isEmpty,
            let cached: CatalogResponse = ResponseCache.shared.get(CacheKey.watchlist) {
             items = cached.items
@@ -267,9 +306,11 @@ struct WatchlistView: View {
         error = nil
         do {
             let response = try await WeFlixAPI.shared.watchlist()
+            guard generation == loadGeneration else { return }
             ResponseCache.shared.set(response, for: CacheKey.watchlist)
             items = response.items
         } catch let err {
+            guard generation == loadGeneration else { return }
             if items.isEmpty {
                 self.error = ErrorState(err)
             }

@@ -578,7 +578,7 @@ final class WeFlixControlRokuTargetTests: XCTestCase {
             protocolVersion: 2, transport: .plain)
         let appleTV = WeFlixControlTarget(id: "a", name: "Living Room", endpoint: endpoint, serverId: "s",
             serverName: nil, protocolVersion: 2)
-        XCTAssertEqual(WeFlixControlClient.unreachableMessage(for: roku), "Couldn't reach Den Roku. Open weflix on your Roku.")
+        XCTAssertEqual(WeFlixControlClient.unreachableMessage(for: roku), "Couldn't reach Den Roku. Open WeFlix on your Roku.")
         XCTAssertEqual(WeFlixControlClient.unreachableMessage(for: appleTV), "Couldn't reach Living Room.")
     }
 }

@@ -46,10 +46,7 @@ func menuIconNames(for library: Library) -> (icon: String, selectedIcon: String)
     if library.isMixedLibrary {
         return (library.navigationIcon, library.selectedNavigationIcon)
     }
-    let categories: [PrimaryMenuBuiltin] = [.movies, .series, .audiobooks]
-    if let category = categories.first(where: {
-        libraryMatchesPrimaryMenuCategory(library, category: $0)
-    }) {
+    if let category = LibraryMediaCategory.allCases.first(where: { $0.matches(library) }) {
         return (category.navigationIcon, category.navigationIcon)
     }
     return (library.navigationIcon, library.selectedNavigationIcon)

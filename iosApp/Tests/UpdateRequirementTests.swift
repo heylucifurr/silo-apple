@@ -195,7 +195,7 @@ final class UpdateRequirementTests: XCTestCase {
 
     @MainActor
     func testServerAddExplainsVersionMismatchInsteadOfUnreachable() async {
-        let unreachable = "Could not reach a weflix server at that address."
+        let unreachable = "Could not reach a WeFlix server at that address."
         let cases: [(String, [String: CandidateReply], String)] = [
             ("v1-only server", ["https:0": .legacyNotFound, "http:0": .legacyNotFound, "http:8090": .legacyNotFound],
              UpdateRequirement.serverMessage),

@@ -20,9 +20,9 @@
 // ----- Bundle IDs ---------------------------------------------------------
 //
 // Personal Teams can't register identifiers that another team already
-// owns, so give each target a unique prefix. All three must differ from
-// the defaults; the two app targets may share an ID (iOS and tvOS apps
-// are allowed to), but Top Shelf must be distinct.
+// owns, so give each target a unique prefix. All of them must differ from
+// the defaults; the three app targets may share an ID (iOS, tvOS, and
+// macOS apps are allowed to), but Top Shelf must be distinct.
 //
 // WEFLIX_IOS_BUNDLE_ID      = com.example.weFlix
 // WEFLIX_TV_BUNDLE_ID       = com.example.weFlix
@@ -43,7 +43,7 @@
 //
 // Personal Teams can't join App Groups or sign the `aps-environment` push
 // entitlement. The iOS app, the Notification Service extension, the tvOS
-// app, and Top Shelf all need stripped `.personal.entitlements` variants:
+// app, the Mac app, and Top Shelf all need stripped `.personal.entitlements` variants:
 //
 // WEFLIX_IOS_ENTITLEMENTS                  = WeFlix.personal.entitlements
 // WEFLIX_NOTIFICATION_SERVICE_ENTITLEMENTS = NotificationService/NotificationService.personal.entitlements

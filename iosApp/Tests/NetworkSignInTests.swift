@@ -352,10 +352,10 @@ final class NetworkSignInTests: XCTestCase {
         XCTAssertFalse(unserved.keepsPasswordOnNetworkLink, "no network link to keep it on")
 
         let item = AccountSignInModel.Connectable(provider: Self.network(), method: .network)
-        XCTAssertEqual(AccountSignInModel.connectFooter(for: item, networkLinkKeepsPassword: true),
-            "Enter your weflix password to confirm. This connects Alice Example, the Tailscale account this device belongs to. You can then sign in with Tailscale or your password. Tailscale sign-in works only when you open this server at its Tailscale address.")
-        XCTAssertEqual(AccountSignInModel.connectFooter(for: item, networkLinkKeepsPassword: false),
-            "Enter your weflix password to confirm. This connects Alice Example, the Tailscale account this device belongs to. After connecting, you sign in with Tailscale instead of your password, and only when you open this server at its Tailscale address.")
+        XCTAssertEqual(AppLanguage.string(AccountSignInModel.connectFooter(for: item, networkLinkKeepsPassword: true)),
+            "Enter your WeFlix password to confirm. This connects Alice Example, the Tailscale account this device belongs to. You can then sign in with Tailscale or your password. Tailscale sign-in works only when you open this server at its Tailscale address.")
+        XCTAssertEqual(AppLanguage.string(AccountSignInModel.connectFooter(for: item, networkLinkKeepsPassword: false)),
+            "Enter your WeFlix password to confirm. This connects Alice Example, the Tailscale account this device belongs to. After connecting, you sign in with Tailscale instead of your password, and only when you open this server at its Tailscale address.")
     }
 
     /// Like directory linking, the local password goes once, under the
@@ -415,10 +415,10 @@ final class NetworkSignInTests: XCTestCase {
         let cases: [(Int, String, String)] = [
             (403, Self.problemBody("network_identity_required", 403), "Open this server at its Tailscale address to connect it."),
             (422, #"{"type":"https://siloserver.org/docs/api/v2/problems/validation_failed","title":"t","status":422,"detail":"d","errors":[{"location":"body.password","code":"invalid","detail":"d"}]}"#,
-                "That weflix password is incorrect."),
+                "That WeFlix password is incorrect."),
             (403, Self.problemBody("not_permitted", 403), "Tailscale doesn't allow this device to sign in to this server."),
             (409, Self.problemBody("local_password_required", 409),
-                "Your account has no weflix password to confirm with. Ask an administrator to connect the provider."),
+                "Your account has no WeFlix password to confirm with. Ask an administrator to connect the provider."),
             (409, Self.problemBody("already_linked", 409), ExternalSignInError.reasonText("already_linked")),
         ]
         for (status, body, expected) in cases {
@@ -431,14 +431,14 @@ final class NetworkSignInTests: XCTestCase {
         let before = stub.requestedPaths.filter { $0 == APIv2Client.identityLinkNetworkPath }.count
         let empty = await model.connect(item.provider, password: "")
         XCTAssertFalse(empty)
-        XCTAssertEqual(model.errorMessage, "Enter your weflix password.")
+        XCTAssertEqual(model.errorMessage, "Enter your WeFlix password.")
         XCTAssertEqual(stub.requestedPaths.filter { $0 == APIv2Client.identityLinkNetworkPath }.count, before,
             "nothing is sent without the password")
 
         stub.reply(path: APIv2Client.identityLinkNetworkPath, 201, fixture("link_account_identity_with_network_ok"))
         let connected = await model.connect(item.provider, password: "local")
         XCTAssertTrue(connected)
-        XCTAssertEqual(model.resultMessage, "Connected to Tailscale.")
+        XCTAssertEqual(model.resultMessage.map { AppLanguage.string($0) }, "Connected to Tailscale.")
         XCTAssertNil(model.errorMessage)
     }
 

@@ -485,7 +485,7 @@ final class BandwidthProbeScheduler {
             let network = BandwidthProbeNetwork(path)
             Task { @MainActor in self?.networkChanged(network) }
         }
-        monitor.start(queue: DispatchQueue(label: "me.weflix.bandwidth-probe-path"))
+        monitor.start(queue: DispatchQueue(label: "me.weflix.bandwidth-probe-path")) // i18n-ignore: queue label
         pathMonitor = monitor
     }
 

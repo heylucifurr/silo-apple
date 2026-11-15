@@ -26,7 +26,7 @@ struct StartupSplashView: View {
             }
             .ignoresSafeArea()
         }
-        .accessibilityLabel("Loading weflix")
+        .accessibilityLabel(.shellSplashLoading)
         .task {
             try? await Task.sleep(for: Self.minimumDuration)
             guard !Task.isCancelled else { return }

@@ -16,12 +16,12 @@ struct RequestSearchSectionView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
                             .font(.weFlixCaption)
-                        Text("Available to request")
+                        Text(.requestsSearchAvailableTitle)
                             .font(.weFlixHeadline)
                     }
                     .foregroundColor(.weFlixOnSurface)
 
-                    Text("Not in the library yet · tap to request")
+                    Text(.requestsSearchAvailableSubtitle)
                         .font(.weFlixSmall)
                         .foregroundColor(.weFlixSecondaryText)
                 }

@@ -90,7 +90,8 @@ struct MacPlayerOptionsPanel: View {
                     trackButton(
                         title: track.primaryLabel,
                         detail: subtitleDetail(for: track),
-                        selected: viewModel.selectedSubtitleId == track.trackId
+                        selected: viewModel.selectedSubtitleId == track.trackId,
+                        disabled: track.hasUnsupportedFormat
                     ) {
                         viewModel.selectSubtitle(track)
                     }
@@ -118,7 +119,7 @@ struct MacPlayerOptionsPanel: View {
                             detail: PlayerTimeFormatter.formatHMS(chapter.time),
                             selected: chapter.index == currentChapterIndex
                         ) {
-                            viewModel.seekTo(seconds: chapter.time)
+                            viewModel.jumpToChapter(at: chapter.time)
                         }
                     }
                 }
@@ -182,13 +183,10 @@ struct MacPlayerOptionsPanel: View {
                 }
                 .padding(.horizontal, 12)
 
-                routeStatus
-                    .padding(.top, 8)
-
                 // Shared stats rows, single-column for the narrow panel.
                 PlaybackStatsPanel(stats: viewModel.playbackStats)
                     .padding(.horizontal, 12)
-                    .padding(.top, 4)
+                    .padding(.top, 12)
             }
         }
     }
@@ -208,6 +206,7 @@ struct MacPlayerOptionsPanel: View {
         detail: String?,
         trailing: String? = nil,
         selected: Bool,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -247,6 +246,8 @@ struct MacPlayerOptionsPanel: View {
             )
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.4 : 1)
     }
 
     private func unavailable(_ title: String, systemImage: String) -> some View {
@@ -259,26 +260,6 @@ struct MacPlayerOptionsPanel: View {
                 .foregroundStyle(.white.opacity(0.72))
         }
         .frame(maxWidth: .infinity, minHeight: 180)
-    }
-
-    private var routeStatus: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Route")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.62))
-            ForEach(viewModel.routeStatusRows) { row in
-                HStack {
-                    Text(row.label)
-                        .foregroundStyle(.white.opacity(0.58))
-                    Spacer()
-                    Text(row.value)
-                        .foregroundStyle(.white.opacity(0.86))
-                        .lineLimit(1)
-                }
-                .font(.caption)
-            }
-        }
-        .padding(12)
     }
 
     private var currentChapterIndex: Int? {
@@ -294,7 +275,9 @@ struct MacPlayerOptionsPanel: View {
         if !track.isExternal {
             parts.append("Embedded")
         }
-        if let status = viewModel.subtitleSyncStatus(for: track) {
+        if track.hasUnsupportedFormat {
+            parts.append(PlayerTrack.unsupportedFormatLabel)
+        } else if let status = viewModel.subtitleSyncStatus(for: track) {
             parts.append(status)
         }
         return parts.joined(separator: " · ")
@@ -365,7 +348,7 @@ struct MacPlayerOptionsPanel: View {
 
     private func speedLabel(_ speed: Double) -> String {
         if abs(speed - 1.0) < 0.01 { return "Normal" }
-        return String(format: "%.2gx", speed)
+        return LocaleFormat.localized(String(format: "%.2gx", speed))
     }
 }
 #endif

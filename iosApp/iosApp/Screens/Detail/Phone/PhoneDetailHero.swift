@@ -54,12 +54,13 @@ struct PhoneDetailPageSurface<Content: View>: View {
     /// `PhoneDetailPageLayout` needs to keep a split page clear of the iPhone
     /// Duo's status-bar column. The backdrop always fills the window.
     var keepsSideSafeArea = false
+    /// Artwork drawn here before `backdropURL`; see `AsyncImageView.fallbackUrl`.
+    var fallbackBackdropURL: String? = nil
     @ViewBuilder let content: () -> Content
 
-    @State private var sampledTint = Color(red: 0.04, green: 0.12, blue: 0.14)
-    @State private var topSafeArea: CGFloat = 0
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    #if os(macOS)
+    @State private var pageHeight: CGFloat = 0
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -69,32 +70,70 @@ struct PhoneDetailPageSurface<Content: View>: View {
         // the sidebar's rounded panel.
         content()
             .ignoresSafeArea(edges: .vertical)
+            // The hero places its details column by the window's height.
+            .environment(\.detailPageVisibleHeight, pageHeight)
             .background { backdrop.ignoresSafeArea() }
-            .task(id: backdropURL) { await sampleTint() }
+            // The page runs under the title bar, so its height includes it.
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            } action: { pageHeight = $0 }
         #else
         ZStack {
             backdrop
                 .ignoresSafeArea()
             content()
                 .ignoresSafeArea(.all, edges: keepsSideSafeArea ? .vertical : .all)
-                .environment(\.detailPageTopSafeArea, topSafeArea)
         }
-        // Content reaches under the status bar, so it can't read this itself.
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeArea = $0 }
-        .task(id: backdropURL) { await sampleTint() }
+        .modifier(DetailPageTopSafeAreaReader())
         #endif
     }
 
     private var backdrop: some View {
+        PhoneDetailPageBackdrop(
+            url: backdropURL,
+            thumbhash: backdropThumbhash,
+            enablesArtworkGlass: enablesArtworkGlass,
+            fallbackUrl: fallbackBackdropURL
+        )
+    }
+}
+
+/// `PhoneDetailPageSurface`'s backdrop. It keeps the sampled tint itself, so
+/// the tint arriving redraws the backdrop and not the page in front of it.
+private struct PhoneDetailPageBackdrop: View {
+    let url: String?
+    let thumbhash: String?
+    let enablesArtworkGlass: Bool
+    let fallbackUrl: String?
+
+    @State private var sampledTint: Color
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private static let defaultTint = Color(red: 0.04, green: 0.12, blue: 0.14)
+
+    init(url: String?, thumbhash: String?, enablesArtworkGlass: Bool, fallbackUrl: String?) {
+        self.url = url
+        self.thumbhash = thumbhash
+        self.enablesArtworkGlass = enablesArtworkGlass
+        self.fallbackUrl = fallbackUrl
+        // A tint sampled on an earlier visit paints with the first frame
+        // instead of arriving after it.
+        let cached = url.flatMap(URL.init(string:)).flatMap(HeroBackdropPalette.cachedTint(for:))
+        _sampledTint = State(initialValue: cached ?? Self.defaultTint)
+    }
+
+    var body: some View {
         ZStack {
             Color.black
 
-            if usesArtworkGlass, let backdropURL, !backdropURL.isEmpty {
+            if usesArtworkGlass, let url, !url.isEmpty {
                 GeometryReader { geometry in
                     AsyncImageView(
-                        url: backdropURL,
-                        thumbhash: backdropThumbhash,
-                        contentMode: .fill
+                        url: url,
+                        thumbhash: thumbhash,
+                        contentMode: .fill,
+                        fallbackUrl: fallbackUrl
                     )
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .scaleEffect(1.18)
@@ -112,19 +151,19 @@ struct PhoneDetailPageSurface<Content: View>: View {
                 sampledTint.opacity(0.42)
             }
         }
+        .task(id: url) { await sampleTint() }
     }
 
     private func sampleTint() async {
-        guard let rawURL = backdropURL,
-              let url = URL(string: rawURL) else {
-            sampledTint = Color(red: 0.04, green: 0.12, blue: 0.14)
+        guard let url, let parsed = URL(string: url) else {
+            sampledTint = Self.defaultTint
             return
         }
 
-        if let cached = HeroBackdropPalette.cachedTint(for: url) {
+        if let cached = HeroBackdropPalette.cachedTint(for: parsed) {
             sampledTint = cached
         }
-        if let tint = await HeroBackdropPalette.tintColor(for: url),
+        if let tint = await HeroBackdropPalette.tintColor(for: parsed),
            !Task.isCancelled {
             sampledTint = tint
         }
@@ -140,6 +179,21 @@ struct PhoneDetailPageSurface<Content: View>: View {
         #endif
     }
 }
+
+#if !os(macOS)
+/// Hands the page its top safe area, which content reaching under the status
+/// bar can't read itself. Its own state, so the area settling as the detail
+/// is presented updates only the views that read it.
+private struct DetailPageTopSafeAreaReader: ViewModifier {
+    @State private var topSafeArea: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.detailPageTopSafeArea, topSafeArea)
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topSafeArea = $0 }
+    }
+}
+#endif
 
 /// A fixed one-device-pixel monochrome dither. At 1.4% opacity it is not meant
 /// to read as a texture; it only breaks up 8-bit colour steps in large, slowly
@@ -219,6 +273,7 @@ private struct PhoneDetailParallaxArtwork: View {
     let height: CGFloat
     let isEnabled: Bool
     var style: PhoneDetailArtworkStyle = .backdrop
+    var fallbackUrl: String? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -260,7 +315,7 @@ private struct PhoneDetailParallaxArtwork: View {
         switch style {
         case .backdrop:
             if let url, !url.isEmpty {
-                AsyncImageView(url: url, thumbhash: thumbhash, contentMode: .fill)
+                AsyncImageView(url: url, thumbhash: thumbhash, contentMode: .fill, fallbackUrl: fallbackUrl)
             } else {
                 Color.weFlixSurface
             }
@@ -273,7 +328,8 @@ private struct PhoneDetailParallaxArtwork: View {
                 aspectRatio: aspectRatio,
                 placeholderSymbol: placeholderSymbol,
                 coverHeight: min(max(height * 0.48, 190), 250),
-                coverTopInset: 100
+                coverTopInset: 100,
+                fallbackUrl: fallbackUrl
             )
         }
     }
@@ -362,6 +418,21 @@ enum PhoneDetailHeroLayout {
             && pageSize.width >= pageSize.height * 1.2
         #endif
     }
+
+    /// Height of the compact composition's artwork on a page `width` points
+    /// wide. `DetailPrewarmer` decodes the hero at this size ahead of a tap.
+    static func compactArtworkHeight(forWidth width: CGFloat, factor: CGFloat = 1) -> CGFloat {
+        let width = width > 0 ? width : 390
+        return min(max(width * 1.18, 430), 540) * factor
+    }
+
+    /// Height of the title logo over compact artwork `artworkHeight` tall.
+    static func compactLogoHeight(forArtworkHeight artworkHeight: CGFloat) -> CGFloat {
+        min(max(artworkHeight * 0.24, 104), 138)
+    }
+
+    /// Side inset of the title logo in the compact composition.
+    static let compactTitleInset: CGFloat = 28
 }
 
 /// Artwork-led mobile detail header used inside the bottom-presented detail
@@ -395,19 +466,42 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// `PhoneDetailHeroLayout.usesSplitLayout`). `belowOverview` is not drawn
     /// in any part; the page places it in the content pane.
     var pane: PhoneDetailHeroPane? = nil
+    /// Scales the compact (iPhone) artwork's height. A page whose content
+    /// matters more than its art, such as a box set's movies, passes less
+    /// than 1 so that content starts in the first screen.
+    var compactArtworkHeightFactor: CGFloat = 1
+    /// Sizes the regular-width (iPad and Mac) hero to its text and actions
+    /// rather than the fixed backdrop height, with the backdrop filling
+    /// whatever height that is. For the same pages as
+    /// `compactArtworkHeightFactor`.
+    var fitsRegularHeroToContent = false
+    /// Artwork a card seed drew in the hero and poster slots before this
+    /// detail's own, shown while those load. See `AsyncImageView.fallbackUrl`.
+    var fallbackArtworkUrl: String? = nil
+    var fallbackPosterUrl: String? = nil
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let belowOverview: () -> BelowOverview
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.detailSplitCoverSlot) private var splitCoverSlot
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(\.statusColumn) private var statusColumn
     #endif
     /// Rating scores follow Dynamic Type from their 15pt default.
     @ScaledMetric(relativeTo: .subheadline) private var ratingSize: CGFloat = 15
     @State private var availableWidth: CGFloat = 0
+    /// The page's width before the hero has measured its own.
+    @Environment(\.detailPageWidthHint) private var pageWidthHint
     @State private var showFullOverview = false
+    #if os(macOS)
+    @Environment(\.detailPageVisibleHeight) private var macPageHeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The Mac header's details column, measured without its offset.
+    @State private var macDetailsHeight: CGFloat = 0
+    #endif
     @ObservedObject private var advisoryAgePreference = AdvisoryAgePreferenceStore.shared
 
     var body: some View {
@@ -431,7 +525,9 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
-            guard abs(width - availableWidth) > 1 else { return }
+            // A measurement matching the hint the first layout used changes
+            // nothing, so storing it would only rebuild the hero.
+            guard abs(width - layoutWidth) > 1 else { return }
             availableWidth = width
         }
         .task(id: overlayData?.advisoryAge) {
@@ -440,9 +536,14 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         }
     }
 
+    /// The measured width, else the presenter's hint until it is measured.
+    private var layoutWidth: CGFloat {
+        availableWidth > 0 ? availableWidth : pageWidthHint
+    }
+
     private var usesExpandedLayout: Bool {
         PhoneDetailHeroLayout.usesExpandedLayout(
-            availableWidth: availableWidth,
+            availableWidth: layoutWidth,
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
         )
@@ -460,7 +561,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 actions()
                     .padding(.top, 2)
 
-                overviewBlock
+                // The column's width, inside the padding below.
+                overviewBlock(width: layoutWidth - 2 * WeFlixTheme.safePadding)
                 creditBlock(alignment: .leading)
                 belowOverview()
             }
@@ -477,7 +579,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 thumbhash: resolvedArtworkThumbhash,
                 height: compactArtworkHeight,
                 isEnabled: enablesArtworkParallax,
-                style: artworkStyle
+                style: artworkStyle,
+                fallbackUrl: resolvedFallbackArtworkURL
             )
 
             LinearGradient(
@@ -488,7 +591,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             .allowsHitTesting(false)
 
             titleBlock(textAlignment: .center, logoHeight: compactLogoHeight)
-                .padding(.horizontal, 28)
+                .padding(.horizontal, PhoneDetailHeroLayout.compactTitleInset)
                 .padding(statusColumnEdge, statusColumnWidth)
                 .padding(.bottom, 6)
         }
@@ -517,12 +620,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var compactArtworkHeight: CGFloat {
-        let width = availableWidth > 0 ? availableWidth : 390
-        return min(max(width * 1.18, 430), 540)
+        // The hint sizes the first layout as the measured width will, so the
+        // artwork and everything under it are not placed twice.
+        PhoneDetailHeroLayout.compactArtworkHeight(forWidth: layoutWidth, factor: compactArtworkHeightFactor)
     }
 
     private var compactLogoHeight: CGFloat {
-        min(max(compactArtworkHeight * 0.24, 104), 138)
+        PhoneDetailHeroLayout.compactLogoHeight(forArtworkHeight: compactArtworkHeight)
     }
 
     // MARK: - Split page parts
@@ -543,7 +647,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// The overview and credits, which open the content pane.
     private var paneOverview: some View {
         VStack(alignment: .leading, spacing: 10) {
-            overviewBlock
+            overviewBlock()
             creditBlock(alignment: .leading)
         }
     }
@@ -551,57 +655,91 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// The artwork the page spreads across the whole window, from edge to
     /// edge under the sidebar and the content pane.
     private var paneArtwork: some View {
-        artwork
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        Group {
+            if case .cover(let aspectRatio, let placeholderSymbol) = artworkStyle, let splitCoverSlot {
+                // A cover is the whole artwork, so it sits above the sections
+                // rather than fading under them as a backdrop does. A slot too
+                // short for a legible cover keeps only the wash.
+                let slotHeight = splitCoverSlot.upperBound - splitCoverSlot.lowerBound
+                PhoneDetailCoverArtwork(
+                    url: resolvedArtworkURL,
+                    thumbhash: resolvedArtworkThumbhash,
+                    aspectRatio: aspectRatio,
+                    placeholderSymbol: placeholderSymbol,
+                    coverHeight: slotHeight >= 80 ? slotHeight : 0,
+                    coverTopInset: splitCoverSlot.lowerBound,
+                    fallbackUrl: resolvedFallbackArtworkURL
+                )
+                .preference(key: SplitCoverAboveSectionsKey.self, value: true)
+            } else {
+                artwork
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Expanded iPad layout
 
+    @ViewBuilder
     private var expandedHeader: some View {
-        ZStack(alignment: .topLeading) {
-            expandedArtwork
-
-            VStack(alignment: .leading, spacing: 15) {
-                if let eyebrow, !eyebrow.isEmpty {
-                    Text(eyebrow.uppercased())
-                        .weFlixScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
-                        .tracking(1.2)
-                        .foregroundStyle(Color.weFlixOnSurface.opacity(0.7))
-                }
-
-                titleBlock(textAlignment: .leading, logoHeight: 122)
-                    .frame(maxWidth: 430, alignment: .leading)
-
-                metadataBlock(alignment: .leading, textAlignment: .leading, isCompact: false)
-                overviewBlock
-                creditBlock(alignment: .leading)
-                belowOverview()
-
-                actions()
-                    .padding(.top, 2)
+        if fitsRegularHeroToContent {
+            expandedText
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(alignment: .topLeading) { expandedArtwork(fillsHeight: true) }
+                .clipped()
+        } else {
+            ZStack(alignment: .topLeading) {
+                expandedArtwork(fillsHeight: false)
+                expandedText
             }
-            .frame(maxWidth: expandedEditorialWidth, alignment: .leading)
-            .padding(.leading, expandedHorizontalPadding)
-            .padding(.top, 88)
-            .padding(.bottom, 38)
+            .frame(maxWidth: .infinity, minHeight: 550, alignment: .topLeading)
+            .clipped()
         }
-        .frame(maxWidth: .infinity, minHeight: 550, alignment: .topLeading)
-        .clipped()
     }
 
-    private var expandedArtwork: some View {
+    private var expandedText: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            if let eyebrow, !eyebrow.isEmpty {
+                Text(eyebrow.uppercased(with: locale))
+                    .weFlixScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
+                    .tracking(1.2)
+                    .foregroundStyle(Color.weFlixOnSurface.opacity(0.7))
+            }
+
+            titleBlock(textAlignment: .leading, logoHeight: 122)
+                .frame(maxWidth: 430, alignment: .leading)
+
+            metadataBlock(alignment: .leading, textAlignment: .leading, isCompact: false)
+            overviewBlock()
+            creditBlock(alignment: .leading)
+            belowOverview()
+
+            actions()
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: expandedEditorialWidth, alignment: .leading)
+        .padding(.leading, expandedHorizontalPadding)
+        .padding(.top, 88)
+        .padding(.bottom, 38)
+    }
+
+    /// `fillsHeight` stretches the artwork to the hero's full height; otherwise
+    /// it keeps a 16:9 frame inside the fixed 550pt hero.
+    private func expandedArtwork(fillsHeight: Bool) -> some View {
         GeometryReader { geometry in
             artwork
                 .frame(
                     width: geometry.size.width * 0.66,
-                    height: min(550, geometry.size.width * 0.66 * 9 / 16)
+                    height: fillsHeight
+                        ? geometry.size.height
+                        : min(550, geometry.size.width * 0.66 * 9 / 16)
                 )
                 .clipped()
                 .mask(expandedArtworkMask)
                 .frame(
                     width: geometry.size.width,
-                    height: 550,
+                    height: fillsHeight ? geometry.size.height : 550,
                     alignment: .topTrailing
                 )
         }
@@ -632,11 +770,11 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var expandedEditorialWidth: CGFloat {
-        min(max(availableWidth * 0.47, 410), 560)
+        min(max(layoutWidth * 0.47, 410), 560)
     }
 
     private var expandedHorizontalPadding: CGFloat {
-        availableWidth >= 1_000 ? 56 : 40
+        layoutWidth >= 1_000 ? 56 : 40
     }
 
     #if os(macOS)
@@ -644,71 +782,158 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
 
     /// Desktop composition: the backdrop runs the full width behind the
     /// header, with the poster on the leading side and the title, facts,
-    /// synopsis, and actions in a column beside it.
+    /// synopsis, and actions in a column beside it. With a backdrop, the
+    /// column starts lower than the poster (see `macDetailsOffset`) so more
+    /// of the art shows above it. The header ends below whichever of the two
+    /// ends lower.
     private var macHeader: some View {
-        ZStack(alignment: .topLeading) {
-            macBackdrop
-
-            HStack(alignment: .top, spacing: WeFlixTheme.largePadding) {
-                macPoster
-
-                VStack(alignment: .leading, spacing: 15) {
-                    if let eyebrow, !eyebrow.isEmpty {
-                        Text(eyebrow.uppercased())
-                            .font(.weFlixCaption.weight(.bold))
-                            .tracking(WeFlixTheme.macSidebarHeadingTracking)
-                            .foregroundStyle(Color.weFlixOnSurface.opacity(0.7))
-                    }
-
-                    macTitle
-                    metadataBlock(alignment: .leading, textAlignment: .leading, isCompact: false)
-                    overviewBlock
-                    creditBlock(alignment: .leading)
-                    belowOverview()
-
-                    actions()
-                        .padding(.top, 2)
-                }
-                .frame(maxWidth: WeFlixTheme.macDetailTextWidth, alignment: .leading)
+        let offset = macDetailsOffset
+        return macContent(detailsOffset: offset)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(alignment: .top) {
+                macBackdrop(detailsTop: WeFlixTheme.macDetailTopInset + offset)
             }
-            // Same gutter as the rows below, so the poster lines up with them.
-            .padding(.horizontal, WeFlixTheme.padding)
-            .padding(.top, WeFlixTheme.macDetailTopInset)
-            .padding(.bottom, WeFlixTheme.largePadding)
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    /// The backdrop behind the header, faded out at the bottom and dimmed on
-    /// the leading side where the text sits. Cover-style titles (audiobooks)
-    /// have no backdrop and show the page surface.
+    /// How much lower than the poster the details column starts. With a
+    /// backdrop, enough to put the column's top about a fifth of the way down
+    /// the page (capped for very tall windows), but never so much that the
+    /// column and `macDetailBelowHeaderReserve` below it (a series' seasons
+    /// and the top of its episode row) stop fitting on the first screen.
+    /// Box sets, which want their movies on the first screen, and titles
+    /// without a backdrop keep the column level with the poster.
+    private var macDetailsOffset: CGFloat {
+        guard !fitsRegularHeroToContent,
+              case .backdrop = artworkStyle,
+              nonEmpty(backdropUrl) != nil,
+              macPageHeight > 0 else { return 0 }
+        let inset = WeFlixTheme.macDetailTopInset
+        let preferredTop = min(
+            macPageHeight * WeFlixTheme.macDetailColumnTopFraction,
+            WeFlixTheme.macDetailColumnMaxTop
+        )
+        let roomBelow = macPageHeight - inset - macDetailsHeight
+            - WeFlixTheme.padding - WeFlixTheme.macDetailBelowHeaderReserve
+        return max(0, min(preferredTop - inset, roomBelow))
+    }
+
+    private func macContent(detailsOffset: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: WeFlixTheme.largePadding) {
+            macPoster
+
+            VStack(alignment: .leading, spacing: 12) {
+                if let eyebrow, !eyebrow.isEmpty {
+                    Text(eyebrow.uppercased(with: locale))
+                        .font(.weFlixCaption.weight(.bold))
+                        .tracking(WeFlixTheme.macSidebarHeadingTracking)
+                        .foregroundStyle(Color.weFlixOnSurface.opacity(0.7))
+                }
+
+                macTitle
+                metadataBlock(alignment: .leading, textAlignment: .leading, isCompact: false)
+                overviewBlock()
+                creditBlock(alignment: .leading)
+                belowOverview()
+                actions()
+            }
+            .frame(maxWidth: WeFlixTheme.macDetailTextWidth, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard abs(height - macDetailsHeight) > 1 else { return }
+                macDetailsHeight = height
+            }
+            .padding(.top, detailsOffset)
+        }
+        // Same gutter as the rows below, so the poster lines up with them.
+        .padding(.horizontal, WeFlixTheme.padding)
+        .padding(.top, WeFlixTheme.macDetailTopInset)
+        .padding(.bottom, WeFlixTheme.padding)
+    }
+
+    /// The backdrop behind the whole header, open above the details column.
+    /// From there down it darkens toward the bottom and a little on the
+    /// leading side so the text reads, then fades into the page surface.
+    /// It scrolls with the page, drifting a little slower than the text.
+    /// Cover-style titles (audiobooks) have no backdrop and show the page
+    /// surface.
     @ViewBuilder
-    private var macBackdrop: some View {
+    private func macBackdrop(detailsTop: CGFloat) -> some View {
         if case .backdrop = artworkStyle, let url = nonEmpty(backdropUrl) {
-            AsyncImageView(url: url, thumbhash: backdropThumbhash, contentMode: .fill)
-                .frame(maxWidth: .infinity)
-                .frame(height: WeFlixTheme.macDetailBackdropHeight)
-                .clipped()
-                .overlay {
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.72), Color.black.opacity(0.2)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                }
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black, location: 0.55),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            let parallax = reduceMotion ? 0 : WeFlixTheme.macDetailBackdropParallax
+            GeometryReader { proxy in
+                // Where the details column starts, as a fraction of the backdrop.
+                let detailsStart = min(max(detailsTop / max(proxy.size.height, 1), 0), 0.8)
+                // Where the details column ends across, as a fraction of the width.
+                let detailsEnd = min(macDetailsTrailingEdge / max(proxy.size.width, 1), 1)
+                AsyncImageView(url: url, thumbhash: backdropThumbhash, contentMode: .fill, fallbackUrl: fallbackArtworkUrl)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .visualEffect { content, proxy in
+                        let minY = proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name)).minY
+                        return content.offset(y: max(0, -minY) * parallax)
+                    }
+                    .clipped()
+                    .overlay { macBackdropShade(detailsStart: detailsStart, detailsEnd: detailsEnd) }
+                    .mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black, location: 0.55),
+                                .init(color: .black.opacity(0.6), location: 0.8),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// The details column's trailing edge, measured from the header's
+    /// leading edge, when the column is at its widest.
+    private var macDetailsTrailingEdge: CGFloat {
+        WeFlixTheme.padding + WeFlixTheme.macDetailPosterWidth + WeFlixTheme.largePadding
+            + WeFlixTheme.macDetailTextWidth
+    }
+
+    /// A light shade at the very top for the toolbar's back button, nothing
+    /// over the art above the details, then a leading-side shade behind them
+    /// from just above the column down, and a bottom-up shade over the
+    /// header's lower half, where the selectors and Play sit. The leading
+    /// shade ends a little past `detailsEnd`, the column's trailing edge, so
+    /// the art beyond the text stays clear.
+    private func macBackdropShade(detailsStart: CGFloat, detailsEnd: CGFloat) -> some View {
+        let shadeStart = max(detailsStart - 0.08, 0.06)
+        return ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.3), location: 0),
+                    .init(color: .clear, location: min(0.1, shadeStart)),
+                    .init(color: .clear, location: 0.45),
+                    .init(color: .black.opacity(0.35), location: 0.75),
+                    .init(color: .black.opacity(0.55), location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.65), location: 0),
+                    .init(color: .black.opacity(0.5), location: detailsEnd * 0.55),
+                    .init(color: .black.opacity(0.35), location: detailsEnd),
+                    .init(color: .clear, location: min(detailsEnd + 0.18, 1)),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .mask {
+                LinearGradient(
+                    colors: [.clear, .black],
+                    startPoint: UnitPoint(x: 0.5, y: shadeStart),
+                    endPoint: UnitPoint(x: 0.5, y: min(detailsStart + 0.08, 1))
+                )
+            }
         }
     }
 
@@ -722,7 +947,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 targetSize: size,
                 contentMode: .fill,
                 placeholderStyle: .artwork,
-                placeholderSymbol: artworkStyle.placeholderSymbol
+                placeholderSymbol: artworkStyle.placeholderSymbol,
+                fallbackUrl: fallbackPosterUrl
             )
             .frame(width: size.width, height: size.height)
             .clipShape(RoundedRectangle(cornerRadius: WeFlixTheme.cardCornerRadius, style: .continuous))
@@ -763,7 +989,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 AsyncImageView(
                     url: url,
                     thumbhash: resolvedArtworkThumbhash,
-                    contentMode: .fill
+                    contentMode: .fill,
+                    fallbackUrl: fallbackArtworkUrl
                 )
             } else {
                 Color.weFlixSurface
@@ -776,7 +1003,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                     aspectRatio: aspectRatio,
                     placeholderSymbol: placeholderSymbol,
                     coverHeight: geometry.size.height * 0.68,
-                    coverTopInset: nil
+                    coverTopInset: nil,
+                    fallbackUrl: resolvedFallbackArtworkURL
                 )
             }
         }
@@ -787,6 +1015,12 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     private var resolvedArtworkURL: String? {
         if case .cover = artworkStyle { return nonEmpty(posterUrl) }
         return nonEmpty(backdropUrl) ?? nonEmpty(posterUrl)
+    }
+
+    /// The card seed's artwork for the slot `resolvedArtworkURL` fills.
+    private var resolvedFallbackArtworkURL: String? {
+        if case .cover = artworkStyle { return fallbackPosterUrl }
+        return fallbackArtworkUrl
     }
 
     private var resolvedArtworkThumbhash: String? {
@@ -917,10 +1151,12 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
 
     // MARK: - Editorial copy
 
+    /// `width` is the overview's width when known before layout; see
+    /// `PhoneDetailOverview.init`.
     @ViewBuilder
-    private var overviewBlock: some View {
+    private func overviewBlock(width: CGFloat = 0) -> some View {
         if let overview, !overview.isEmpty {
-            PhoneDetailOverview(text: overview, isExpanded: $showFullOverview)
+            PhoneDetailOverview(text: overview, isExpanded: $showFullOverview, width: width)
         }
     }
 
@@ -952,9 +1188,27 @@ private struct PhoneDetailOverview: View {
     private static let pillGap: CGFloat = 4
 
     @ScaledMetric(relativeTo: .subheadline) private var fadeWidth: CGFloat = 32
-    @State private var collapsedHeight: CGFloat = 0
-    @State private var fullHeight: CGFloat = 0
-    @State private var pillWidth: CGFloat = 0
+    @State private var collapsedHeight: CGFloat
+    @State private var fullHeight: CGFloat
+    @State private var pillWidth: CGFloat
+
+    /// `width` is the width the overview will be laid out at, when known
+    /// before layout. The sizes are then estimated from it, so the first
+    /// layout already places the MORE pill and the fade; the measurements
+    /// below only correct an estimate that is off. Zero measures as before.
+    init(text: String, isExpanded: Binding<Bool>, width: CGFloat = 0) {
+        self.text = text
+        _isExpanded = isExpanded
+        let estimate = OverviewMetrics.estimate(
+            text: text,
+            width: width,
+            lineLimit: Self.collapsedLineLimit,
+            lineSpacing: Self.lineSpacing
+        )
+        _collapsedHeight = State(initialValue: estimate?.collapsedHeight ?? 0)
+        _fullHeight = State(initialValue: estimate?.fullHeight ?? 0)
+        _pillWidth = State(initialValue: estimate?.pillWidth ?? 0)
+    }
 
     var body: some View {
         styledText
@@ -963,7 +1217,7 @@ private struct PhoneDetailOverview: View {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { height in
-                collapsedHeight = height
+                if abs(height - collapsedHeight) > 0.5 { collapsedHeight = height }
             }
             .background {
                 styledText
@@ -972,7 +1226,7 @@ private struct PhoneDetailOverview: View {
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
                     } action: { height in
-                        fullHeight = height
+                        if abs(height - fullHeight) > 0.5 { fullHeight = height }
                     }
                     .hidden()
             }
@@ -983,7 +1237,7 @@ private struct PhoneDetailOverview: View {
                         .onGeometryChange(for: CGFloat.self) { proxy in
                             proxy.size.width
                         } action: { width in
-                            pillWidth = width
+                            if abs(width - pillWidth) > 0.5 { pillWidth = width }
                         }
                         .frame(height: lastLineHeight)
                 }
@@ -1041,7 +1295,7 @@ private struct PhoneDetailOverview: View {
                 isExpanded = true
             }
         } label: {
-            Text("MORE")
+            Text(.detailOverviewMore)
                 .weFlixScaledFont(size: 10, weight: .heavy, relativeTo: .caption2)
                 .tracking(0.6)
                 .foregroundStyle(Color.weFlixOnSurface)
@@ -1051,6 +1305,79 @@ private struct PhoneDetailOverview: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// Estimates `PhoneDetailOverview`'s sizes before it is laid out, by setting
+/// its text the way SwiftUI does.
+@MainActor
+private enum OverviewMetrics {
+    struct Sizes {
+        let collapsedHeight: CGFloat
+        let fullHeight: CGFloat
+        let pillWidth: CGFloat
+    }
+
+    /// Body evaluations re-create the overview; each text and width is set once.
+    private static var cache: [String: Sizes] = [:]
+
+    static func estimate(text: String, width: CGFloat, lineLimit: Int, lineSpacing: CGFloat) -> Sizes? {
+        #if os(iOS)
+        guard width > 0, !text.isEmpty else { return nil }
+        let category = UIApplication.shared.preferredContentSizeCategory
+        let traits = UITraitCollection(preferredContentSizeCategory: category)
+        let bodySize = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 15, compatibleWith: traits)
+        let pillSize = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: 10, compatibleWith: traits)
+        let pillLabel = AppLanguage.string(.detailOverviewMore)
+        let key = "\(width)|\(bodySize)|\(pillSize)|\(pillLabel)|\(text)"
+        if let cached = cache[key] { return cached }
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        let body = NSAttributedString(string: text, attributes: [
+            .font: UIFont.systemFont(ofSize: bodySize),
+            .paragraphStyle: paragraph,
+        ])
+        let pill = NSAttributedString(string: pillLabel, attributes: [
+            .font: UIFont.systemFont(ofSize: pillSize, weight: .heavy),
+            .kern: 0.6,
+        ])
+        let scale = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.screen.scale }.first ?? 3
+        func pixels(_ value: CGFloat) -> CGFloat { (value * scale).rounded(.up) / scale }
+
+        let full = height(of: body, width: width, lineLimit: 0)
+        var collapsed = height(of: body, width: width, lineLimit: lineLimit)
+        // Cut short, the text keeps the spacing after its last line, which
+        // SwiftUI leaves out.
+        if full > collapsed + 1 { collapsed -= lineSpacing }
+        let sizes = Sizes(
+            collapsedHeight: pixels(collapsed),
+            fullHeight: pixels(full),
+            pillWidth: pixels(pill.size().width) + 16
+        )
+        if cache.count > 64 { cache.removeAll() }
+        cache[key] = sizes
+        return sizes
+        #else
+        return nil
+        #endif
+    }
+
+    #if os(iOS)
+    /// The height of `text` set at `width` in at most `lineLimit` lines
+    /// (zero for no limit).
+    private static func height(of text: NSAttributedString, width: CGFloat, lineLimit: Int) -> CGFloat {
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = lineLimit
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        return layout.usedRect(for: container).height
+    }
+    #endif
 }
 
 // MARK: - Cover artwork
@@ -1065,12 +1392,17 @@ private struct PhoneDetailCoverArtwork: View {
     let placeholderSymbol: String
     let coverHeight: CGFloat
     let coverTopInset: CGFloat?
+    /// See `AsyncImageView.fallbackUrl`.
+    var fallbackUrl: String? = nil
 
     var body: some View {
         ZStack(alignment: coverTopInset == nil ? .center : .top) {
             wash
-            cover
-                .padding(.top, coverTopInset ?? 0)
+            // Zero draws the wash alone.
+            if coverHeight > 0 {
+                cover
+                    .padding(.top, coverTopInset ?? 0)
+            }
         }
     }
 
@@ -1083,7 +1415,8 @@ private struct PhoneDetailCoverArtwork: View {
                         url: url,
                         thumbhash: thumbhash,
                         targetSize: CGSize(width: 420, height: 420),
-                        contentMode: .fill
+                        contentMode: .fill,
+                        fallbackUrl: fallbackUrl
                     )
                     .scaleEffect(1.25)
                     .saturation(1.2)
@@ -1104,7 +1437,8 @@ private struct PhoneDetailCoverArtwork: View {
             targetSize: CGSize(width: width, height: coverHeight),
             contentMode: .fill,
             placeholderStyle: .artwork,
-            placeholderSymbol: placeholderSymbol
+            placeholderSymbol: placeholderSymbol,
+            fallbackUrl: fallbackUrl
         )
         .frame(width: width, height: coverHeight)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

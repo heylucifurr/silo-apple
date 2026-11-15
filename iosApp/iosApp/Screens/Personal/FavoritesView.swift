@@ -2,22 +2,96 @@ import SwiftUI
 
 /// Movies / TV Shows split for the saved-list screens (Favorites and
 /// Watchlist on iOS, Favorites on tvOS).
-enum PersonalMediaSection: String, CaseIterable, Identifiable {
-    case movies = "Movies"
-    case tvShows = "TV Shows"
+enum PersonalMediaSection: CaseIterable, Identifiable {
+    case movies
+    case tvShows
 
     var id: Self { self }
 
-    func includes(_ item: BrowseItem) -> Bool {
+    var label: LocalizedStringResource {
         switch self {
-        case .movies:
-            return WeFlixMediaType.isMovieLibrary(item.type)
-        case .tvShows:
-            return WeFlixMediaType.isSeries(item.type)
-                || item.type.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .localizedCaseInsensitiveCompare("episode") == .orderedSame
+        case .movies: .personalFilterMovies
+        case .tvShows: .personalFilterTvShows
         }
     }
+
+    func includes(_ item: BrowseItem) -> Bool {
+        includes(type: item.type)
+    }
+
+    func includes(type: String) -> Bool {
+        switch self {
+        case .movies:
+            return WeFlixMediaType.isMovieLibrary(type)
+        case .tvShows:
+            return WeFlixMediaType.isSeries(type) || WeFlixMediaType.isEpisode(type)
+        }
+    }
+}
+
+/// All / Movies / TV Shows: what the iPhone For You tab's dock narrows its
+/// pages to.
+enum PersonalMediaFilter: String, CaseIterable, Identifiable {
+    case all
+    case movies
+    case tvShows
+
+    var id: Self { self }
+
+    var label: LocalizedStringResource {
+        switch self {
+        case .all: .searchFilterAll
+        case .movies: .personalFilterMovies
+        case .tvShows: .personalFilterTvShows
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: "square.stack.3d.up"
+        case .movies: "film"
+        case .tvShows: "tv"
+        }
+    }
+
+    /// The Movies / TV Shows split this narrows to; nil keeps everything.
+    private var section: PersonalMediaSection? {
+        switch self {
+        case .all: nil
+        case .movies: .movies
+        case .tvShows: .tvShows
+        }
+    }
+
+    func includes(type: String) -> Bool {
+        section?.includes(type: type) ?? true
+    }
+
+    func includes(_ item: BrowseItem) -> Bool {
+        includes(type: item.type)
+    }
+
+    /// "9 movies", "6 shows", "14 titles": how many titles are showing.
+    func countLabel(_ count: Int) -> LocalizedStringResource {
+        let text = LocaleFormat.groupedCount(count)
+        switch self {
+        case .all: return .libraryTitleCount(count: count, text)
+        case .movies: return .libraryCollectionCardMovies(count: count, text)
+        case .tvShows: return .libraryCollectionCardShows(count: count, text)
+        }
+    }
+}
+
+/// Makes a saved list a page of the iPhone For You tab: the tab's dock
+/// picks the type, so the list shows no picker of its own, and the tab's
+/// header shows the count the list reports.
+struct PersonalListDockPage {
+    let filter: PersonalMediaFilter
+    /// Bumped each time the page is switched to, so the list reads again,
+    /// as a screen pushed afresh would.
+    let reloadRequest: Int
+    /// How many titles are showing; nil until the list has loaded.
+    let onCount: (Int?) -> Void
 }
 
 #if os(iOS)
@@ -27,14 +101,16 @@ struct IOSPersonalMediaSectionPicker: View {
     @Binding var selection: PersonalMediaSection
 
     var body: some View {
-        Picker("Media type", selection: $selection) {
+        Picker(selection: $selection) {
             ForEach(PersonalMediaSection.allCases) { section in
-                Text(section.rawValue).tag(section)
+                Text(section.label).tag(section)
             }
+        } label: {
+            Text(.personalMediaType)
         }
         .pickerStyle(.segmented)
         .tint(.white)
-        .accessibilityLabel("Saved media type")
+        .accessibilityLabel(Text(.personalMediaTypeAccessibility))
     }
 }
 
@@ -77,6 +153,7 @@ struct IOSPersonalMediaPosterLayout: View {
                         router.navigate(to: .itemDetail(contentId: item.contentId))
                     },
                     contentId: item.contentId,
+                    detailSeedSource: .browse(item),
                     cardWidthOverride: phoneCardWidthOverride,
                     onUserStateChanged: { state in
                         onUserStateChanged(item, state)
@@ -113,6 +190,7 @@ struct IOSPersonalMediaPosterLayout: View {
                                     router.navigate(to: .itemDetail(contentId: item.contentId))
                                 },
                                 contentId: item.contentId,
+                                detailSeedSource: .browse(item),
                                 onUserStateChanged: { state in
                                     onUserStateChanged(item, state)
                                 }
@@ -177,10 +255,14 @@ struct FavoritesView: View {
     var focusRequest: Int
     var isTopMenuFocused: Bool
     var onTopMenuFocusRequest: (() -> Void)?
+    /// Set when the list is a page of the iPhone For You tab.
+    var dockPage: PersonalListDockPage?
 
     @State private var items: [BrowseItem] = []
     @State private var isLoading = false
     @State private var error: ErrorState?
+    /// Counts loads, so a reply overtaken by a later load is dropped.
+    @State private var loadGeneration = 0
     @State private var uiCustomization = UICustomizationPreferences.shared
     #if os(tvOS)
     @State private var selectedSection: PersonalMediaSection = .movies
@@ -189,6 +271,7 @@ struct FavoritesView: View {
     #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.horizontalSizeClass) private var hSize
+    @Environment(\.locale) private var locale
     #if os(iOS)
     @State private var selectedSection: PersonalMediaSection = .movies
     #endif
@@ -212,8 +295,10 @@ struct FavoritesView: View {
         usesTVTopMenu: Bool = false,
         focusRequest: Int = 0,
         isTopMenuFocused: Bool = false,
-        onTopMenuFocusRequest: (() -> Void)? = nil
+        onTopMenuFocusRequest: (() -> Void)? = nil,
+        dockPage: PersonalListDockPage? = nil
     ) {
+        self.dockPage = dockPage
         self.showsNavigationTitle = showsNavigationTitle
         self.usesTVTopMenu = usesTVTopMenu
         self.focusRequest = focusRequest
@@ -226,7 +311,9 @@ struct FavoritesView: View {
         ScrollView {
             VStack(spacing: 16) {
                 let visibleItems = filteredIOSItems
-                IOSPersonalMediaSectionPicker(selection: $selectedSection)
+                if dockPage == nil {
+                    IOSPersonalMediaSectionPicker(selection: $selectedSection)
+                }
 
                 if visibleItems.isEmpty {
                     iosSelectedSectionEmptyState
@@ -242,19 +329,37 @@ struct FavoritesView: View {
             .padding(WeFlixTheme.padding)
         }
         .reportsPageChromeScroll()
+        .scrollsToTopOnLibraryDockRequest()
     }
 
     private var filteredIOSItems: [BrowseItem] {
-        items.filter(selectedSection.includes)
+        if let dockPage { return items.filter(dockPage.filter.includes) }
+        return items.filter(selectedSection.includes)
+    }
+
+    /// Movies or TV Shows, whichever the picker or the dock narrows to.
+    private var iosShowsMovies: Bool {
+        if let dockPage { return dockPage.filter == .movies }
+        return selectedSection == .movies
+    }
+
+    /// The count for the For You tab's header; nil until the list loads.
+    private var dockCount: Int? {
+        guard dockPage != nil, !items.isEmpty || (!isLoading && error == nil) else { return nil }
+        return filteredIOSItems.count
     }
 
     private var iosSelectedSectionEmptyState: some View {
-        ContentUnavailableView(
-            "No Favorite \(selectedSection.rawValue)",
-            systemImage: selectedSection == .movies ? "film" : "tv",
-            description: Text("Add favorites from a detail page and they will appear here.")
-        )
+        ContentUnavailableView {
+            Label(iosEmptyTitle, systemImage: iosShowsMovies ? "film" : "tv")
+        } description: {
+            Text(.personalFavoritesEmptyBody)
+        }
         .frame(maxWidth: .infinity, minHeight: 360)
+    }
+
+    private var iosEmptyTitle: LocalizedStringResource {
+        iosShowsMovies ? .personalFavoritesEmptyMoviesTitle : .personalFavoritesEmptyTvShowsTitle
     }
     #endif
 
@@ -275,34 +380,42 @@ struct FavoritesView: View {
                     .tvPageFocusOwner(
                         focusRequest: focusRequest,
                         isTopMenuFocused: isTopMenuFocused,
-                        accessibilityLabel: "Loading favorites",
+                        accessibilityLabel: AppLanguage.string(.personalFavoritesLoading, locale: locale),
                         onMoveUp: onTopMenuFocusRequest
                     )
                 #endif
             } else {
                 EmptyStateView(
                     icon: "heart",
-                    title: "No favorites",
-                    subtitle: "Tap the heart icon on any item to add it here"
+                    title: AppLanguage.string(.personalFavoritesEmpty, locale: locale),
+                    subtitle: AppLanguage.string(.personalFavoritesEmptyTapHint, locale: locale)
                 )
                 #if os(tvOS)
                 .tvPageFocusOwner(
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
-                    accessibilityLabel: "No favorites",
+                    accessibilityLabel: AppLanguage.string(.personalFavoritesEmpty, locale: locale),
                     onMoveUp: onTopMenuFocusRequest
                 )
                 #endif
             }
         }
         .weFlixPageBackground()
-        .modifier(PersonalListNavigationChrome(title: showsNavigationTitle ? "Favorites" : nil))
+        .modifier(PersonalListNavigationChrome(title: showsNavigationTitle ? .personalFavoritesTitle : nil))
         .task {
             await loadFavorites()
         }
         .refreshable {
             await loadFavorites()
         }
+        #if os(iOS)
+        .onChange(of: dockPage?.reloadRequest) {
+            Task { await loadFavorites() }
+        }
+        .onChange(of: dockCount, initial: true) {
+            dockPage?.onCount(dockCount)
+        }
+        #endif
         #if os(tvOS)
         .onChange(of: items.map(\.contentId)) { _, _ in applyFocusRequest(focusRequest) }
         #endif
@@ -331,6 +444,7 @@ struct FavoritesView: View {
                         },
                         playAction: playAction(for: item),
                         contentId: item.contentId,
+                        detailSeedSource: .browse(item),
                         onUserStateChanged: { state in
                             guard !state.isFavorite else { return }
                             withAnimation {
@@ -357,7 +471,7 @@ struct FavoritesView: View {
             VStack(alignment: .leading, spacing: 40) {
                 let visibleItems = filteredItems
                 if usesTVTopMenu {
-                    Text("Favorites")
+                    Text(.personalFavoritesTitle)
                         .font(.system(size: 64, weight: .bold))
                         .foregroundStyle(Color.weFlixOnSurface)
                 }
@@ -395,7 +509,7 @@ struct FavoritesView: View {
                         selectedSection = section
                     }
                 } label: {
-                    Text(section.rawValue)
+                    Text(section.label)
                         .font(.system(size: 24, weight: .semibold))
                         .lineLimit(1)
                 }
@@ -414,17 +528,21 @@ struct FavoritesView: View {
         }
     }
 
+    private var tvEmptyTitle: LocalizedStringResource {
+        selectedSection == .movies ? .personalFavoritesNoMovies : .personalFavoritesNoTvShows
+    }
+
     private var selectedSectionEmptyState: some View {
         VStack(spacing: 16) {
             Image(systemName: selectedSection == .movies ? "film" : "tv")
                 .font(.system(size: 54, weight: .light))
                 .foregroundStyle(Color.weFlixOnSurface.opacity(0.34))
 
-            Text("No favorite \(selectedSection.rawValue.lowercased())")
+            Text(tvEmptyTitle)
                 .font(.system(size: 30, weight: .semibold))
                 .foregroundStyle(Color.weFlixOnSurface)
 
-            Text("Add favorites from any detail page and they will appear here.")
+            Text(.personalFavoritesEmptyAnyBody)
                 .font(.system(size: 22))
                 .foregroundStyle(Color.weFlixSecondaryText)
         }
@@ -447,6 +565,7 @@ struct FavoritesView: View {
             },
             playAction: playAction(for: item),
             contentId: item.contentId,
+            detailSeedSource: .browse(item),
             cardWidthOverride: tvCardWidthOverride,
             onUserStateChanged: { state in
                 guard !state.isFavorite else { return }
@@ -491,6 +610,8 @@ struct FavoritesView: View {
     }
 
     private func loadFavorites() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         if items.isEmpty,
            let cached: CatalogResponse = ResponseCache.shared.get(CacheKey.favorites) {
             items = cached.items
@@ -501,9 +622,11 @@ struct FavoritesView: View {
         error = nil
         do {
             let response = try await WeFlixAPI.shared.favorites()
+            guard generation == loadGeneration else { return }
             ResponseCache.shared.set(response, for: CacheKey.favorites)
             items = response.items
         } catch let err {
+            guard generation == loadGeneration else { return }
             if items.isEmpty {
                 self.error = ErrorState(err)
             }

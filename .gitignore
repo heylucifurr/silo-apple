@@ -5,6 +5,7 @@ xcuserdata/
 *.xcuserstate
 DerivedData/
 iosApp/.deriveddata/
+iosApp/.deriveddata-*/
 
 # XcodeGen regenerates the project, but the exact Aether transitive graph is a
 # release input and must remain reviewable.
@@ -66,6 +67,7 @@ Thumbs.db
 docs/*
 !docs/tvos-focus.md
 !docs/mac-builder.md
+!docs/i18n.md
 !docs/tvos-player/
 docs/tvos-player/*
 !docs/tvos-player/aetherengine-replacement-spec.md

@@ -31,11 +31,13 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.entertainment</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsLocalNetworking</key>
+		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
 	<key>NSBonjourServices</key>
@@ -49,6 +51,8 @@
 	<true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
+	<key>WeFlixKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)me.weflix.shared</string>
 	<key>WeFlixBuildChannel</key>
 	<string>$(WEFLIX_BUILD_CHANNEL)</string>
 	<key>WeFlixSourceURL</key>

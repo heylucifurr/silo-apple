@@ -105,6 +105,15 @@ final class DownloadGroupingTests: XCTestCase {
         XCTAssertEqual(entry.preparation, DownloadPreparation(state: "queued", queuePosition: 4, progress: nil, remainingSeconds: nil))
     }
 
+    /// A movie keeps its year stored in Latin digits (D44) and shows it in
+    /// the format locale's (D77).
+    func testMovieSubtitleShowsItsStoredYearInTheFormatLocalesDigits() {
+        let record = movie("m", bytes: 1, title: "Heat")
+        XCTAssertEqual(record.subtitle, "2024")
+        XCTAssertEqual(record.displaySubtitle(locale: Locale(identifier: "ar_EG")), "٢٠٢٤")
+        XCTAssertEqual(record.displaySubtitle(locale: Locale(identifier: "en_US")), "2024")
+    }
+
     private func movie(_ id: String, bytes: Int64, title: String) -> DownloadRecord {
         DownloadRecord(
             id: id,
@@ -184,14 +193,14 @@ final class DownloadGroupingTests: XCTestCase {
         XCTAssertEqual(olderDownloads.first?.posterThumbhash, "STILL1")
     }
 
-    func testSeasonsAreNewestFirstWithSpecialsLast() {
+    func testSeasonsAscendWithSpecialsFirst() {
         let records = [
             episode("a", series: "s", season: 1, number: 1, bytes: 1),
             episode("b", series: "s", season: 2, number: 1, bytes: 1),
             episode("c", series: "s", season: 0, number: 1, bytes: 1),
         ]
         let group = groups(records).first
-        XCTAssertEqual(group?.seasons.map(\.seasonNumber), [2, 1, 0])
+        XCTAssertEqual(group?.seasons.map(\.seasonNumber), [0, 1, 2])
     }
 
     func testEpisodesWithinSeasonSortedByNumber() {
@@ -225,9 +234,9 @@ final class DownloadGroupingTests: XCTestCase {
         ]
         let group = groups(records).first
         XCTAssertEqual(group?.totalBytes, 550)
-        XCTAssertEqual(group?.seasons.first?.seasonNumber, 2)
-        XCTAssertEqual(group?.seasons.first?.totalBytes, 250)
-        XCTAssertEqual(group?.seasons.first?.episodeCount, 2)
+        XCTAssertEqual(group?.seasons.last?.seasonNumber, 2)
+        XCTAssertEqual(group?.seasons.last?.totalBytes, 250)
+        XCTAssertEqual(group?.seasons.last?.episodeCount, 2)
     }
 
     // MARK: - Title resolution

@@ -1,0 +1,144 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSLocalNetworkUsageDescription": {
+      "comment": "iOS permission prompt text the system shows when Silo first asks for this access. Keep it in step with iosApp/iosApp/Info.plist.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم WeFlix شبكتك المحلية للعثور على خوادم WeFlix، ولإعداد WeFlix على التلفزيون والعثور عليه والتحكم فيه."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix používá vaši místní síť k vyhledání serverů WeFlix a k nastavení, vyhledání a ovládání aplikace WeFlix na vaší televizi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix bruger dit lokale netværk til at finde WeFlix-servere og til at konfigurere, finde og styre WeFlix på dit tv."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix verwendet dein lokales Netzwerk, um WeFlix-Server zu finden und um WeFlix auf deinem Fernseher einzurichten, zu finden und zu steuern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix uses your local network to find WeFlix servers, and to set up, find, and control WeFlix on your TV."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix usa tu red local para encontrar servidores de WeFlix y para configurar, encontrar y controlar WeFlix en tu TV."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix käyttää lähiverkkoasi WeFlix-palvelimien löytämiseen sekä WeFlixn määrittämiseen, löytämiseen ja ohjaamiseen tv:ssäsi."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix utilise votre réseau local pour trouver des serveurs WeFlix, et pour configurer, trouver et contrôler WeFlix sur votre TV."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix upotrebljava vašu lokalnu mrežu za pronalaženje poslužitelja WeFlix te za postavljanje, pronalaženje i upravljanje aplikacijom WeFlix na vašem TV-u."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix usa la tua rete locale per trovare i server WeFlix e per configurare, trovare e controllare WeFlix sulla tua TV."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlixはローカルネットワークを使用して、WeFlixサーバーを検出したり、テレビのWeFlixを設定・検出・操作したりします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix는 로컬 네트워크를 사용해 WeFlix 서버를 찾고, TV에서 WeFlix를 설정하고 찾고 제어해요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix bruker det lokale nettverket ditt til å finne WeFlix-servere og til å konfigurere, finne og styre WeFlix på TV-en din."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix gebruikt je lokale netwerk om WeFlix-servers te vinden, en om WeFlix op je tv in te stellen, te vinden en te bedienen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix używa sieci lokalnej do wyszukiwania serwerów WeFlix oraz do konfigurowania i wyszukiwania aplikacji WeFlix na telewizorze i sterowania nią."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O WeFlix usa sua rede local para encontrar servidores WeFlix e para configurar, encontrar e controlar o WeFlix na sua TV."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix использует локальную сеть, чтобы находить серверы WeFlix, а также настраивать и находить WeFlix на вашем телевизоре и управлять им."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix använder ditt lokala nätverk för att hitta WeFlix-servrar och för att konfigurera, hitta och styra WeFlix på din tv."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix, WeFlix sunucularını bulmak ve TV’nizde WeFlix’yu kurmak, bulmak ve kontrol etmek için yerel ağınızı kullanır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix використовує вашу локальну мережу, щоб знаходити сервери WeFlix, а також налаштовувати й знаходити WeFlix на телевізорі та керувати ним."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix使用你的本地网络查找WeFlix服务器，以及在你的电视上设置、查找和控制WeFlix。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeFlix 會使用你的區域網路來尋找 WeFlix 伺服器，以及在你的電視上設定、尋找和控制 WeFlix。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

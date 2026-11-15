@@ -10,7 +10,7 @@ struct WeFlixWordmarkView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: width)
-                .accessibilityLabel("weflix")
+                .accessibilityLabel("weflix") // i18n-ignore: brand name
 
             if let subtitle {
                 Text(subtitle)
