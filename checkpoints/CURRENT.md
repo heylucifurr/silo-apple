@@ -48,11 +48,34 @@ the Home hero, the shipped server address, the bundled menu icons, the
 | 6 | tvOS archive | signed archive blocked: the developer account needs the latest Program License Agreement accepted, and no tvOS profile exists yet. `iosApp/build/WeFlixTV-unsigned.xcarchive` builds Release unsigned |
 | 7 | Live run against beta.weflix.me | not done: needs a test account |
 
+### The menu-driven tab bars, restored
+
+Upstream's 44 commits deleted the client's primary-menu stack and gave both
+shells a fixed tab set, so 1.3.3 (5) showed upstream's tabs where the server's
+menu had been. `a610f1e8` brings the stack back (`Navigation/PrimaryMenu.swift`,
+`tvOS/Navigation/TVPrimaryMenuProjection.swift`, the menu half of
+`UICustomizationPreferences`, and the shells' wiring) and reads
+`nav.primary_menu` plus `nav.shortcuts` again.
+
+- iOS: the bar is the menu plus Requests; Mac and TV keep Downloads; the
+  category roots carry the bundled Movies/Series/Anime artwork.
+- tvOS: roots follow the menu. A pinned library holds its place as its media
+  type's tab (upstream removed the dedicated pinned-library root case), and
+  Requests stays the top bar's button.
+- A media-type root scopes the Libraries screen, keeps its own remembered
+  library and opens its picker under its own media type.
+- The in-app menu editors remain upstream's screens; the menu is authored in
+  the web admin.
+
 ### Still open
 
-1. TestFlight upload: both archives are built, but this Mac has no Apple
-   Distribution certificate, and the tvOS profile cannot be created until the
-   Program License Agreement is accepted at developer.apple.com.
+1. TestFlight upload. `iosApp/build/WeFlix.xcarchive` is 1.3.3 (6),
+   development-signed, and `iosApp/build/WeFlixTV-unsigned.xcarchive` is the
+   same version, unsigned: Apple refuses to mint a tvOS provisioning profile
+   ("Your team has no devices from which to generate a provisioning profile"),
+   so the TV half needs a registered device or the CI `match appstore
+   --platform tvos` path. Uploading from Organizer also needs an Apple
+   Distribution certificate, which this Mac does not have.
 2. Runtime pass (sign-in, home, libraries, search, detail, playback,
    subtitles, requests, profiles) against beta.weflix.me, once an account
    exists.
