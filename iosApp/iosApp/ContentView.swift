@@ -2832,7 +2832,7 @@ struct MainTabView: View {
             }
             #if os(iOS)
             .environment(\.statusColumn, statusColumn)
-            .weFlixTabBarMinimizeOnScroll()
+            .weFlixTabBarMinimizeOnScroll(isEnabled: !pageDockHost.pageIsTooShortToMinimize)
             .modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil))
             // Outside the attachment, so the slot and every tab read it.
             .environment(pageDockHost)
