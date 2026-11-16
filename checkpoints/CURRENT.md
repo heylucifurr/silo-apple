@@ -2,10 +2,14 @@
 
 ## Sync with upstream Silo-Server/silo-apple
 
-`main` is an exact mirror of `upstream/main` again (9d3e20f3). The WeFlix rebrand
-commit that used to sit on `main` is still reachable from `Development` and is
-tagged `backup/weflix-rebrand-main`. Merge commit `e0eae4e2` on `Development`
-brings the 40 upstream commits in.
+`main` is an exact mirror of `upstream/main` again (3d4d7d1f3). The WeFlix
+rebrand commit that used to sit on `main` is still reachable from `Development`
+and is tagged `backup/weflix-rebrand-main`. Merge commit `e0eae4e2` on
+`Development` brings the 40 upstream commits in, and `527e75b5` brings the four
+that upstream landed while this work was in flight (the library dock and tab bar
+staying steady while audio plays, stacked text subtitles, and a translation
+sync). Regenerate the project with `xcodegen generate` after a merge that adds
+files.
 
 The rebrand is a mechanical `Silo*` -> `WeFlix*` rewrite of ~800 files plus 55
 renames, so upstream's edits to the same lines conflicted 185 times. The merge
