@@ -1,6 +1,6 @@
 import AetherEngine
 import XCTest
-@testable import Silo
+@testable import WeFlix
 
 /// The order text subtitles shown together are stacked in, bottom first.
 final class SubtitleCueStackTests: XCTestCase {
