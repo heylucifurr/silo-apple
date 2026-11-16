@@ -43,7 +43,7 @@ the Home hero, the shipped server address, the bundled menu icons, the
 | 1 | iOS build (scheme WeFlix, iPhone 17 / iOS 27 sim) | pass |
 | 2 | tvOS build (scheme WeFlixTV, Apple TV 4K / tvOS 27 sim) | pass |
 | 3 | macOS build (scheme WeFlixMac) | pass with `CODE_SIGNING_ALLOWED=NO`; signed builds need a `me.weflix.mac` profile |
-| 4 | `WeFlixTests` on the iPhone 17 sim | 4080 tests, 2 failures — both the same test, `AutoDownloadStatusTests.testNextEpisodeCopyUsesRelativeDays`, which passes with `-testRegion US` (this Mac is `en_AU`, so "15 Oct" vs the expected "Oct 15") |
+| 4 | `WeFlixTests` on the iPhone 17 sim | 4086 tests, 2 failures — both the same test, `AutoDownloadStatusTests.testNextEpisodeCopyUsesRelativeDays`, which passes with `-testRegion US` (this Mac is `en_AU`, so "15 Oct" vs the expected "Oct 15") |
 | 5 | iOS archive | `iosApp/build/WeFlix.xcarchive`, 1.3.3 (5), development-signed |
 | 6 | tvOS archive | signed archive blocked: the developer account needs the latest Program License Agreement accepted, and no tvOS profile exists yet. `iosApp/build/WeFlixTV-unsigned.xcarchive` builds Release unsigned |
 | 7 | Live run against beta.weflix.me | not done: needs a test account |
