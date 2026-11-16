@@ -186,6 +186,9 @@ final class UICustomizationPreferences {
 
     private var storedCardPresentation: CardPresentationPreference = .standard
     private var storedCardPresentationSource: SettingSource?
+    private var storedPrimaryMenu: PrimaryMenuPreference?
+    private var storedShortcuts: NavigationShortcutsPreference = .empty
+    private var storedPrimaryMenuSource: SettingSource?
     private(set) var isSaving = false
     private(set) var syncErrorMessage: String?
     private(set) var capabilityState: UICustomizationCapabilityState = .checking
@@ -194,8 +197,21 @@ final class UICustomizationPreferences {
     var cardPresentation: CardPresentationPreference {
         supportProjection.projectsCachedValues ? storedCardPresentation : .standard
     }
+    /// The profile's `nav.primary_menu`. Nil when the server stores none, in
+    /// which case the app's own default order applies.
+    var primaryMenu: PrimaryMenuPreference? {
+        supportProjection.projectsCachedValues ? storedPrimaryMenu : nil
+    }
+    /// The profile's `nav.shortcuts`: libraries pinned outside the menu. They
+    /// stay reachable from the Libraries screen and the menu editor.
+    var shortcuts: NavigationShortcutsPreference {
+        supportProjection.projectsCachedValues ? storedShortcuts : .empty
+    }
     private var cardPresentationSource: SettingSource? {
         supportProjection.projectsCachedValues ? storedCardPresentationSource : nil
+    }
+    private var primaryMenuSource: SettingSource? {
+        supportProjection.projectsCachedValues ? storedPrimaryMenuSource : nil
     }
 
     var allowsEditing: Bool { capabilityState.allowsEditing }
@@ -328,6 +344,9 @@ final class UICustomizationPreferences {
     private struct Cache: Codable {
         let cardPresentation: CardPresentationPreference
         let cardPresentationSource: SettingSource?
+        let primaryMenu: PrimaryMenuPreference?
+        let primaryMenuSource: SettingSource?
+        let shortcuts: NavigationShortcutsPreference?
         let supportProjection: UICustomizationSupportProjection?
         let pendingSyncWrites: [String: PendingSyncWrite]?
         let pendingDeletes: [String: PendingDelete]?
@@ -438,6 +457,10 @@ final class UICustomizationPreferences {
             let heldKeys = heldOutboxKeys
             for key in Self.keys where !heldKeys.contains(key) {
                 guard let row = values[key] else {
+                    // The navigation menu is optional: a server that does not
+                    // return it leaves the cached or default order in place,
+                    // and the bar still renders. The card size is not.
+                    if key == .navPrimaryMenu || key == .navShortcuts { continue }
                     setSyncError(Self.missingEffectiveValueMessage, for: key)
                     decodedEveryValue = false
                     continue
@@ -482,6 +505,45 @@ final class UICustomizationPreferences {
         setCardPresentation(updated)
     }
 
+    /// Whether a library sits in this profile's shortcuts (a pin), which is
+    /// how the Libraries screen shows a library the menu does not carry.
+    func isLibraryPinned(_ libraryId: Int) -> Bool {
+        shortcuts.items.contains {
+            if case .library(let id, _) = $0 { return id == libraryId }
+            return false
+        }
+    }
+
+    /// The menu the shells render. A profile-authored `nav.primary_menu` wins;
+    /// otherwise the app's own default order applies, with the audiobook opt-in
+    /// still folded in until the profile authors a menu of its own.
+    func resolvedPrimaryMenuItems() -> [PrimaryMenuItem] {
+        // Every read path validates the stored menu before it lands here.
+        if let primaryMenu {
+            return primaryMenu.items
+        }
+
+        var items: [PrimaryMenuItem] = [
+            .builtin(.home),
+            .builtin(.movies),
+            .builtin(.series),
+            .builtin(.music),
+        ]
+        if AppNavPreferences.shared.showAudiobooks {
+            items.append(.builtin(.audiobooks))
+        }
+        items.append(contentsOf: [.builtin(.forYou), .builtin(.calendar)])
+        return Array(Self.deduplicated(items).prefix(Self.maximumPrimaryMenuCount))
+    }
+
+    private static func deduplicated(_ items: [PrimaryMenuItem]) -> [PrimaryMenuItem] {
+        var seen = Set<String>()
+        return items.filter { seen.insert($0.id).inserted }
+    }
+
+    var primaryMenuUsesDeviceOverride: Bool {
+        primaryMenuSource == .scope(.profileDevice)
+    }
     var cardPresentationUsesDeviceOverride: Bool {
         cardPresentationSource == .scope(.profileDevice)
     }
@@ -489,13 +551,20 @@ final class UICustomizationPreferences {
         cardPresentationSource == .scope(.profileClient)
     }
     var hasDeviceOverrides: Bool {
-        cardPresentationUsesDeviceOverride
+        primaryMenuUsesDeviceOverride || cardPresentationUsesDeviceOverride
     }
 
     /// Clear the higher-precedence per-device row so the family-scoped
     /// controls can truthfully represent and sync the effective value again.
     func useFamilySettings() {
         guard let context = operationContext() else { return }
+        if primaryMenuUsesDeviceOverride {
+            scheduleDelete(
+                key: .navPrimaryMenu,
+                scope: .profileDevice,
+                context: context
+            )
+        }
         if cardPresentationUsesDeviceOverride {
             scheduleDelete(
                 key: .uiCardPresentation,
@@ -763,6 +832,26 @@ final class UICustomizationPreferences {
                 let presentation = try row.value.decoded(as: CardPresentationPreference.self)
                 storedCardPresentation = presentation
                 storedCardPresentationSource = row.source
+            case .navPrimaryMenu:
+                // A null value means the profile authored no menu, so the
+                // app's default order applies rather than an empty bar.
+                if row.value.isNull {
+                    storedPrimaryMenu = nil
+                } else {
+                    let menu = try row.value.decoded(as: PrimaryMenuPreference.self)
+                    guard menu.isValid else {
+                        throw SettingsAPIError.invalidValue(
+                            message: "The primary menu value is not valid for this client."
+                        )
+                    }
+                    storedPrimaryMenu = menu
+                }
+                storedPrimaryMenuSource = row.source
+            case .navShortcuts:
+                // Null means the profile pinned nothing.
+                storedShortcuts = row.value.isNull
+                    ? .empty
+                    : try row.value.decoded(as: NavigationShortcutsPreference.self)
             default:
                 throw SettingsAPIError.unknownSetting(key: key.rawValue)
             }
@@ -948,9 +1037,12 @@ final class UICustomizationPreferences {
             .flatMap { try? SettingsWireCoding.makeDecoder().decode(Cache.self, from: $0) }
         storedCardPresentation = cached?.cardPresentation ?? .standard
         storedCardPresentationSource = cached?.cardPresentationSource
+        storedPrimaryMenu = cached?.primaryMenu
+        storedPrimaryMenuSource = cached?.primaryMenuSource
+        storedShortcuts = cached?.shortcuts ?? .empty
         supportProjection = cached?.supportProjection ?? .unknown
-        // Older caches can hold queued top-menu writes; those settings are no
-        // longer synced from Apple clients, so drop them.
+        // Keep only queued writes for keys this client still syncs; a cache
+        // written by an older or newer build can name others.
         pendingSyncWrites = (cached?.pendingSyncWrites ?? [:]).filter { key, _ in
             SettingKey(rawValue: key).map { Self.keys.contains($0) } ?? false
         }
@@ -969,6 +1061,9 @@ final class UICustomizationPreferences {
               let data = try? SettingsWireCoding.makeEncoder().encode(Cache(
                 cardPresentation: storedCardPresentation,
                 cardPresentationSource: storedCardPresentationSource,
+                primaryMenu: storedPrimaryMenu,
+                primaryMenuSource: storedPrimaryMenuSource,
+                shortcuts: storedShortcuts,
                 supportProjection: supportProjection,
                 pendingSyncWrites: pendingSyncWrites.isEmpty ? nil : pendingSyncWrites,
                 pendingDeletes: pendingDeletes.isEmpty ? nil : pendingDeletes
@@ -1068,7 +1163,13 @@ final class UICustomizationPreferences {
         identity.split(separator: "|", maxSplits: 1).first.flatMap { SettingKey(rawValue: String($0)) }
     }
 
-    private static let keys: [SettingKey] = [.uiCardPresentation]
+    private static let keys: [SettingKey] = [
+        .navPrimaryMenu,
+        .navShortcuts,
+        .uiCardPresentation,
+    ]
+
+    private static let maximumPrimaryMenuCount = 64
 
     private static let effectiveValueDecodeMessage =
         "Could not read this interface preference from the server."
@@ -1077,7 +1178,7 @@ final class UICustomizationPreferences {
 
     private static func writeScope(for key: SettingKey) -> SettingScopeIdentity? {
         switch key {
-        case .uiCardPresentation:
+        case .navPrimaryMenu, .uiCardPresentation:
             return .profileClient
         default:
             return nil

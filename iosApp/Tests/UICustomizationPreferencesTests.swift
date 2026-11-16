@@ -391,7 +391,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         )
     }
 
-    func testCacheFromBeforeMenuRemovalKeepsCardsAndDropsMenuChanges() async throws {
+    func testLegacyMenuCacheKeepsItsMenuCardsAndHeldWrite() async throws {
         let suiteName = "ui-customization-legacy-menu-cache-suite-\(UUID().uuidString)"
         let standardName = "ui-customization-legacy-menu-cache-standard-\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -401,8 +401,9 @@ final class UICustomizationPreferencesTests: XCTestCase {
             UserDefaults().removePersistentDomain(forName: standardName)
         }
 
-        // A cache written while Apple clients still synced the top menu: menu
-        // and shortcut members plus queued, held menu changes.
+        // A cache written by a build that synced the top menu: menu and
+        // shortcut members plus queued, held menu changes. The menu is synced
+        // again, so all of it is kept rather than dropped.
         let cacheKey = testCacheKey(family: "mobile")
         let item: [String: Any] = ["type": "library", "library_id": 7, "label": "Films"]
         let held: [String: Any] = ["failedAttempts": 6, "isHeld": true]
@@ -456,14 +457,21 @@ final class UICustomizationPreferencesTests: XCTestCase {
             cacheKey: { cacheKey },
             requestIdentity: { testRequestIdentity(for: cacheKey) }
         )
+        XCTAssertEqual(preferences.primaryMenu?.items.count, 2)
+        XCTAssertEqual(preferences.shortcuts.items.count, 1)
         XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .large))
         XCTAssertTrue(preferences.cardPresentationUsesFamilyOverride)
-        XCTAssertFalse(preferences.hasHeldChanges, "held top-menu changes are dropped, not shown")
+        XCTAssertTrue(preferences.hasHeldChanges, "the held menu write stays held")
 
         await preferences.refresh()
 
         let writes = await transport.calls(.write)
-        XCTAssertTrue(writes.isEmpty, "nothing queued for the top menu is sent")
+        XCTAssertTrue(writes.isEmpty, "a held write is not sent until the person retries")
+        XCTAssertEqual(
+            preferences.primaryMenu?.items.count,
+            2,
+            "the held write keeps the cached menu on screen"
+        )
         XCTAssertEqual(preferences.cardPresentation, CardPresentationPreference(posterSize: .large))
         XCTAssertNil(preferences.syncErrorMessage)
     }

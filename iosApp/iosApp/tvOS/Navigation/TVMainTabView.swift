@@ -1031,10 +1031,15 @@ struct TVMainTabView: View {
 
     /// The bar's content tabs. Search and Profile sit outside this list, and
     /// Requests lives in the profile menu.
+    /// Contract-ordered roots for this TV family. Search and the profile
+    /// avatar stay fixed outside this list, so their focus anchors hold while
+    /// the user rearranges content tabs.
     private var visibleRoots: [TVRootDestination] {
-        TVRootDestination.visibleRoots(
-            libraries: libraries,
-            showAudiobooks: navPrefs.showAudiobooks
+        // Requests is not a menu item: this shell reaches it from the top
+        // bar's Requests button, so it is not a root here.
+        TVPrimaryMenuProjection.roots(
+            for: uiCustomization.resolvedPrimaryMenuItems(),
+            libraries: libraries
         )
     }
 

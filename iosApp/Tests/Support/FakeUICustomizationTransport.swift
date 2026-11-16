@@ -470,8 +470,16 @@ actor FakeUICustomizationTransport: UICustomizationTransport {
     }
 
     private static func contractDefault(for key: SettingKey) -> SettingJSONValue? {
-        guard key == .uiCardPresentation else { return nil }
-        return try? SettingJSONValue.encoding(CardPresentationPreference.standard)
+        switch key {
+        case .uiCardPresentation:
+            return try? SettingJSONValue.encoding(CardPresentationPreference.standard)
+        case .navPrimaryMenu, .navShortcuts:
+            // The contract default for the menu and its shortcuts is null: no
+            // profile authored them, so the app's own default order applies.
+            return .null
+        default:
+            return nil
+        }
     }
 
     // MARK: Waiter bookkeeping
