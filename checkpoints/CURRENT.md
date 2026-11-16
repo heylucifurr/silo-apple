@@ -1,5 +1,58 @@
 # Current work
 
+## Sync with upstream Silo-Server/silo-apple
+
+`main` is an exact mirror of `upstream/main` again (9d3e20f3). The WeFlix rebrand
+commit that used to sit on `main` is still reachable from `Development` and is
+tagged `backup/weflix-rebrand-main`. Merge commit `e0eae4e2` on `Development`
+brings the 40 upstream commits in.
+
+The rebrand is a mechanical `Silo*` -> `WeFlix*` rewrite of ~800 files plus 55
+renames, so upstream's edits to the same lines conflicted 185 times. The merge
+resolves them by replaying the rebrand's own token map (learned from
+`272c2e26`) onto upstream's side and then re-applying Development's own work:
+the Home hero, the shipped server address, the bundled menu icons, the
+`AppVisibility` gating, and the Downloads row.
+
+- 170 Swift files resolved mechanically; 15 branding or signing files by hand
+  (`project.yml`, `Signing/*.xcconfig`, `macOS-Info.plist`, the plists,
+  `fastlane/Fastfile`, `OpenSourceLicenses/README.txt`, the asset catalogs).
+- WeFlix identity kept: the four target names, `me.weflix` bundle IDs,
+  `DEVELOPMENT_TEAM BRBFXLQ5AW`, `group.me.weflix`, `me.weflix.shared`, the
+  WeFlix icons, wordmark and project icon.
+- Upstream's work adopted: the string catalogs (13 languages; the app name in
+  every *value* is branded, keys are untouched), per-platform
+  `InfoPlist.xcstrings`, macOS entitlements (as `WeFlixMac.entitlements`), the
+  accounts, i18n and player changes, and the AetherEngine revision bump.
+- Contracts left alone: `silo.ticket.*`, `silo.room.v2`,
+  `silo.playback-control.v2`, `x-silo-original`, the legacy Bonjour names
+  (`_silo._tcp`, `_silopair*`, `_silocast*`), the `silo.hiddenLibraryIds`,
+  `silo.titleArt` and `silo.episodeSpoilers` storage prefixes, the `X-Silo-`
+  header fallback, and the `Silo Media L.L.C.` notices.
+- `/api/v1` still appears only in `ConnectionMonitor.healthPath`;
+  `scripts/ci/no-api-v1` guard passes.
+
+### Verification
+
+| # | Check | Result |
+| --- | --- | --- |
+| 1 | iOS build (scheme WeFlix, iPhone 17 / iOS 27 sim) | pass |
+| 2 | tvOS build (scheme WeFlixTV, Apple TV 4K / tvOS 27 sim) | pass |
+| 3 | macOS build (scheme WeFlixMac) | pass with `CODE_SIGNING_ALLOWED=NO`; signed builds need a `me.weflix.mac` profile |
+| 4 | `WeFlixTests` on the iPhone 17 sim | 4080 tests, 2 failures — both the same test, `AutoDownloadStatusTests.testNextEpisodeCopyUsesRelativeDays`, which passes with `-testRegion US` (this Mac is `en_AU`, so "15 Oct" vs the expected "Oct 15") |
+| 5 | iOS archive | `iosApp/build/WeFlix.xcarchive`, 1.3.3 (5), development-signed |
+| 6 | tvOS archive | signed archive blocked: the developer account needs the latest Program License Agreement accepted, and no tvOS profile exists yet. `iosApp/build/WeFlixTV-unsigned.xcarchive` builds Release unsigned |
+| 7 | Live run against beta.weflix.me | not done: needs a test account |
+
+### Still open
+
+1. TestFlight upload: both archives are built, but this Mac has no Apple
+   Distribution certificate, and the tvOS profile cannot be created until the
+   Program License Agreement is accepted at developer.apple.com.
+2. Runtime pass (sign-in, home, libraries, search, detail, playback,
+   subtitles, requests, profiles) against beta.weflix.me, once an account
+   exists.
+
 ## Coming Soon hero on the native apps
 
 Client repo: **silo-apple** (iOS, iPadOS, tvOS, macOS). `silo-android` is not
