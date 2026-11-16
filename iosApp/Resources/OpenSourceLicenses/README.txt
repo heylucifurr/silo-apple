@@ -7,7 +7,7 @@ Acknowledgements.
 
 AetherEngine
   Revision: af67a2e0b1773560ea43e630e95d949e603adbf0 (upstream release
-  7.56.0 and upstream main through commit a6fbf0a1, plus Silo patches for
+  7.56.0 and upstream main through commit a6fbf0a1, plus WeFlix patches for
   subtitle renditions, source timing, primary ASS routing with normalized
   secondary/PiP text, refreshable authorization for native HLS, sidecar
   subtitles and fonts, truncated sidecar refetch, dense subtitle catch-up,

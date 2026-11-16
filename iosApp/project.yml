@@ -99,7 +99,7 @@ targets:
         buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
       - path: InfoPlist/iOS/InfoPlist.xcstrings
-      # Silo's own license and App Store permission, shown under Settings >
+      # WeFlix's own license and App Store permission, shown under Settings >
       # About > Open Source Licenses. Bundled from the repository root so the
       # app cannot drift from the published terms.
       - path: ../LICENSE
@@ -165,7 +165,7 @@ targets:
         buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
       - path: InfoPlist/tvOS/InfoPlist.xcstrings
-      # Silo's own license and App Store permission, shown under Settings >
+      # WeFlix's own license and App Store permission, shown under Settings >
       # About > Open Source Licenses. Bundled from the repository root so the
       # app cannot drift from the published terms.
       - path: ../LICENSE
@@ -225,7 +225,7 @@ targets:
         buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
       - path: InfoPlist/macOS/InfoPlist.xcstrings
-      # Silo's own license and App Store permission, shown under Settings >
+      # WeFlix's own license and App Store permission, shown under Settings >
       # About > Open Source Licenses. Bundled from the repository root so the
       # app cannot drift from the published terms.
       - path: ../LICENSE
@@ -438,7 +438,7 @@ targets:
           - "TrackpadScrubTests.swift"
           # HomeFeedMeta is declared under #if !os(tvOS).
           - "CardYearsTests.swift"
-          # Same non-fixture files as SiloTests, re-added below with no phase.
+          # Same non-fixture files as WeFlixTests, re-added below with no phase.
           - "Fixtures/ASS/README.md"
           - "Fixtures/ASS/generate-font.py"
           - "Fixtures/ASS/alternate.ass"
