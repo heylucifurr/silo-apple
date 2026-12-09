@@ -1,5 +1,42 @@
 # Current work
 
+## Sync with upstream Silo-Server/silo-apple (2026-12-08)
+
+`development-sync` (`49ea4cbf`) merges `upstream/main` (`66a39467`, 66 commits since the
+2026-11-15 base) onto `Development` (`c0b0a899`). `Development` itself is untouched and
+should stay that way until the Mac build passes.
+
+- **The rebrand replay.** An earlier sync learned the rebrand's token map from `272c2e26`;
+  this merge derives it from the fork's own tree instead, so it only rewrites names that
+  already have a WeFlix counterpart (216 entries), plus the module name upstream's tests
+  import and `org.siloserver.silo` → `me.weflix`. It is applied to the whole `iosApp/`
+  subtree rather than only the conflicted files, because upstream's new files in this
+  window reference the renamed types: 112 files, 1,662 tokens, 29 module imports. Eight new
+  upstream `SiloControl*` types are mapped to `WeFlixControl*`, and their new file renamed.
+- **66 conflicts:** 56 Swift (upstream's side, then re-branded), the four string catalogs,
+  the television app-icon images, `project.yml`, `Info.plist` and
+  `OpenSourceLicenses/README.txt`. Upstream's CarPlay scene manifest, its CarPlay test
+  exclusion and its AetherEngine revision (`95182699b`) are adopted; the fork's targets,
+  `me.weflix` ids, app group, `WEFLIX_*` settings and `WeFlixBuildChannel` /
+  `WeFlixSourceURL` keys survive.
+- **Catalogs:** the app name is branded in values only. The rule, measured against the
+  fork's own catalog, is a plain case-sensitive `Silo` → `WeFlix` inside `"value"` entries;
+  keys and comments stay. 3,470 of 3,560 shared English values were already identical, and
+  the remaining differences are upstream's newer copy (chiefly the pairing screens' move
+  from "TV" to "device"). Two values the fork had missed are branded now.
+- **Verified here:** `scripts/ci/check-no-api-v1.sh` and
+  `scripts/ci/check-string-localized.sh` pass. `scripts/ci/check-catalog-text.py` reports
+  English literals in the fork's own hero files (`PhoneHomeHero.swift`,
+  `TVFeaturedHero.swift`, `HomeHeroContent.swift`); those lines are unchanged by the merge,
+  so that guard was already failing.
+- **Pre-existing, untouched:** committed conflict markers in `fastlane/Fastfile` and
+  `scripts/ci/apple-build-metadata.py`.
+- **Not verified:** this merge was made on a Windows host with no Xcode and no route to the
+  Mac, so no build has run. On the Mac: `xcodegen generate`, then the iOS, tvOS and macOS
+  builds and `WeFlixTests`.
+
+
+
 ## Sync with upstream Silo-Server/silo-apple
 
 `main` is an exact mirror of `upstream/main` again (3d4d7d1f3). The WeFlix
