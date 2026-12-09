@@ -316,12 +316,8 @@ TESTFLIGHT_PLATFORMS = {
     scheme:                "WeFlix",
     destination:           "generic/platform=iOS",
     output_directory:      "build/ios",
-<<<<<<< HEAD
-    output_name:           "WeFlix.ipa",
-=======
     output_name:           "WeFlix",
     package:               :ipa,
->>>>>>> main
     targets: {
       "WeFlix"                    => "me.weflix",
       "WeFlixNotificationService" => "me.weflix.NotificationService",
@@ -334,12 +330,8 @@ TESTFLIGHT_PLATFORMS = {
     scheme:                "WeFlixTV",
     destination:           "generic/platform=tvOS",
     output_directory:      "build/tvos",
-<<<<<<< HEAD
-    output_name:           "WeFlixTV.ipa",
-=======
     output_name:           "WeFlixTV",
     package:               :ipa,
->>>>>>> main
     targets: {
       "WeFlixTV"         => "me.weflix",
       "WeFlixTVTopShelf" => "me.weflix.topshelf",

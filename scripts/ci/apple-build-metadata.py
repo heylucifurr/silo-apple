@@ -9,15 +9,9 @@ from pathlib import Path
 import re
 import subprocess
 
-<<<<<<< HEAD
-LOCK = Path('iosApp/WeFlix.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved')
-SDKS = {'WeFlix': 'iphonesimulator', 'WeFlixTV': 'appletvsimulator', 'WeFlixMac': 'macosx'}
-DEVICE_SDKS = {'WeFlix-device': 'iphoneos', 'WeFlixTV-device': 'appletvos'}
-=======
 LOCK = Path('iosApp/WeFlix.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved')
 SDKS = {'WeFlix': 'iphonesimulator', 'WeFlixTV': 'appletvsimulator', 'WeFlixMac': 'macosx'}
 DEVICE_SDKS = {'WeFlix-device': 'iphoneos', 'WeFlixTV-device': 'appletvos', 'WeFlixMac-device': 'macosx'}
->>>>>>> main
 # Simulator runtime prefix and device type that each mobile scheme tests on.
 TEST_SIMULATORS = {
     'WeFlix': ('com.apple.CoreSimulator.SimRuntime.iOS-', 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'),
