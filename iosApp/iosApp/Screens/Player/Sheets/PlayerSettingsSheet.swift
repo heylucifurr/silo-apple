@@ -30,8 +30,8 @@ private struct RangeSpinner<Value: Strideable>: View {
 /// Changes apply immediately: each row writes one setting through the view
 /// model. Quality and subtitle appearance open sub-pages; the playback stats
 /// have one section, with the overlay switch and a page of every stat. tvOS
-/// uses `TVPlayerInfoHUD` and macOS uses
-/// `MacPlayerOptionsPanel` instead.
+/// uses `TVPlayerInfoHUD`; macOS uses the control bar's menus
+/// (`MacPlayerMenus`) and `MacPlaybackInfoView`.
 struct PlayerSettingsSheet: View {
     let viewModel: PlayerViewModel
     let sleepTimer: SleepTimer
@@ -39,6 +39,10 @@ struct PlayerSettingsSheet: View {
     /// action because the overlay itself has no dismiss affordance — this row
     /// is both the on and the off switch. Nil hides the row.
     var statsOverlayVisible: Binding<Bool>?
+    /// Optional explicit dismissal handler used when embedded in a non-blocking
+    /// trailing inspector drawer (Open iPhone Duo / wide landscape), where
+    /// `@Environment(\.dismiss)` would dismiss the parent player instead.
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -55,7 +59,15 @@ struct PlayerSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { dismiss() } label: { Text(.commonDone) }
+                    Button {
+                        if let onDismiss {
+                            onDismiss()
+                        } else {
+                            dismiss()
+                        }
+                    } label: {
+                        Text(.commonDone)
+                    }
                 }
             }
         }
@@ -146,7 +158,10 @@ struct PlayerSettingsSheet: View {
 
     @ViewBuilder
     private var subtitlesSection: some View {
+        let showsBrightness = viewModel.backendCapabilities.supportsSubtitleBrightness
+            && viewModel.settings.offersSubtitleBrightness
         if viewModel.backendCapabilities.supportsSubtitleStyling
+            || showsBrightness
             || viewModel.backendCapabilities.supportsSubtitleDelay {
             Section {
                 if viewModel.backendCapabilities.supportsSubtitleStyling {
@@ -157,6 +172,18 @@ struct PlayerSettingsSheet: View {
                             Text(appearanceSummary)
                         } label: {
                             Text(.playerHudSubtitleAppearance)
+                        }
+                    }
+                }
+
+                if showsBrightness {
+                    NavigationLink {
+                        subtitleBrightnessPage
+                    } label: {
+                        LabeledContent {
+                            Text(brightnessSummary)
+                        } label: {
+                            Text(.playerSubtitlesBrightness)
                         }
                     }
                 }
@@ -179,6 +206,16 @@ struct PlayerSettingsSheet: View {
         }
     }
 
+    private var brightnessSummary: String {
+        if viewModel.settings.subtitleMatchesSystemAppearance {
+            return AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
+        }
+        let range = viewModel.activeDynamicRange
+        let rangeLabel = AppLanguage.string(range.shortLabelResource, locale: locale)
+        let percent = LocaleFormat.percent(viewModel.settings.subtitleBrightness[range])
+        return "\(rangeLabel) · \(percent)"
+    }
+
     /// "Large · Box · Bottom"-style value label for the Appearance row.
     private var appearanceSummary: String {
         if viewModel.settings.subtitleMatchesSystemAppearance {
@@ -196,8 +233,11 @@ struct PlayerSettingsSheet: View {
         let matchesSystem = viewModel.settings.subtitleMatchesSystemAppearance
         return List {
             Section {
-                SubtitleAppearancePreview(appearance: viewModel.settings.effectiveSubtitleAppearance)
-                    .listRowInsets(EdgeInsets())
+                SubtitleAppearancePreview(
+                    appearance: viewModel.settings.effectiveSubtitleAppearance,
+                    brightnessPercent: viewModel.activeSubtitleBrightness
+                )
+                .listRowInsets(EdgeInsets())
             } footer: {
                 if !matchesSystem && viewModel.settings.subtitleAppearance.isLowLegibilityRisk {
                     Text(.playerSubtitlesLowLegibility)
@@ -318,6 +358,83 @@ struct PlayerSettingsSheet: View {
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var subtitleBrightnessPage: some View {
+        let matchesSystem = viewModel.settings.subtitleMatchesSystemAppearance
+        let activeRange = viewModel.activeDynamicRange
+        let otherRanges = SubtitleDynamicRange.allCases.filter { $0 != activeRange }
+        return List {
+            Section {
+                SubtitleAppearancePreview(
+                    appearance: viewModel.settings.effectiveSubtitleAppearance,
+                    brightnessPercent: viewModel.activeSubtitleBrightness
+                )
+                .listRowInsets(EdgeInsets())
+            } footer: {
+                if !matchesSystem && viewModel.settings.subtitleBrightness.isLowLegibilityRisk(for: activeRange) {
+                    Text(.playerSubtitlesLowLegibility)
+                }
+            }
+
+            Section {
+                Toggle(isOn: Binding(
+                    get: { viewModel.settings.subtitleUsesDeviceBrightnessOverride },
+                    set: { enabled in
+                        Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+                    }
+                )) {
+                    Text(.playerSubtitlesOnlyOnThisDevice)
+                }
+                .tint(.siloSwitchOn)
+                .disabled(matchesSystem)
+            } footer: {
+                Text(matchesSystem
+                     ? LocalizedStringResource.playerSubtitlesDeviceStyleNote
+                     : (viewModel.settings.subtitleUsesDeviceBrightnessOverride
+                        ? .settingsSubtitlesBrightnessScopeDeviceOnly
+                        : .settingsSubtitlesBrightnessScopeProfile))
+            }
+
+            Section {
+                brightnessField(
+                    for: activeRange,
+                    label: AppLanguage.string(
+                        .playerSubtitlesBrightnessActiveRange(
+                            AppLanguage.string(activeRange.shortLabelResource, locale: locale)
+                        ),
+                        locale: locale
+                    )
+                )
+                // A new identity when the playing range changes, so a draft typed for one range
+                // isn't committed to the next.
+                .id(activeRange)
+
+                ForEach(otherRanges) { range in
+                    brightnessField(
+                        for: range,
+                        label: AppLanguage.string(range.settingsLabelResource, locale: locale)
+                    )
+                }
+            } footer: {
+                Text(.playerSubtitlesBrightnessNote)
+            }
+            .disabled(matchesSystem)
+        }
+        .navigationTitle(Text(.playerSubtitlesBrightness))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func brightnessField(for range: SubtitleDynamicRange, label: String) -> some View {
+        PercentField(
+            label: label,
+            accessibilityLabelText: label,
+            min: SubtitleBrightness.minPercent,
+            value: viewModel.settings.subtitleBrightness[range]
+        ) { newValue in
+            guard viewModel.settings.subtitleBrightness[range] != newValue else { return }
+            viewModel.updateSubtitleBrightness { $0[range] = newValue }
+        }
     }
 
     private var appearanceOpacityRow: some View {
@@ -449,7 +566,7 @@ struct PlayerSettingsSheet: View {
 
     private var sleepTimerPicker: some View {
         Picker(selection: Binding<Int>(
-            get: { sleepTimer.isActive ? sleepTimerMinutesOption(remaining: sleepTimer.remainingSeconds) : 0 },
+            get: { sleepTimer.selectedDurationOption },
             set: { newValue in
                 if newValue == 0 {
                     sleepTimer.cancel()
@@ -458,13 +575,9 @@ struct PlayerSettingsSheet: View {
                 }
             }
         )) {
-            Text(.playerSleepTimerOff).tag(0)
-            Text(.playerSleepTimerMinutesOption(5)).tag(5)
-            Text(.playerSleepTimerMinutesOption(15)).tag(15)
-            Text(.playerSleepTimerMinutesOption(30)).tag(30)
-            Text(.playerSleepTimerMinutesOption(45)).tag(45)
-            Text(.playerSleepTimerHours(1)).tag(60)
-            Text(.playerSleepTimerHours(2)).tag(120)
+            ForEach(SleepTimer.durationOptions, id: \.self) { minutes in
+                Text(SleepTimer.durationLabel(minutes: minutes)).tag(minutes)
+            }
         } label: {
             Text(.playerSleepTimerPickerTitle)
         }
@@ -527,17 +640,6 @@ struct PlayerSettingsSheet: View {
         if ms == 0 { return LocaleFormat.integer(0) + " ms" }
         let sign = ms > 0 ? "+" : ""
         return "\(sign)\(LocaleFormat.integer(ms)) ms"
-    }
-
-    /// Map the timer's remaining seconds back to the nearest whole-minute
-    /// option tag for the picker. Picker values are the initial minute count,
-    /// so this snaps the selection back to whichever preset the user picked.
-    private func sleepTimerMinutesOption(remaining seconds: Int) -> Int {
-        let minutes = (seconds + 59) / 60
-        for candidate in [5, 15, 30, 45, 60, 120] {
-            if minutes <= candidate { return candidate }
-        }
-        return 120
     }
 }
 #endif

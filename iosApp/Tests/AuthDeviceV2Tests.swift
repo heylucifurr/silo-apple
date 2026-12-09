@@ -71,7 +71,7 @@ final class AuthDeviceV2Tests: XCTestCase {
                     XCTFail("Failure expected for operation \(operation)")
                 } catch APIv2Error.httpStatus(401) where !transportFailure {
                     // A 401 on a public auth path is the answer, not a refresh trigger.
-                } catch HTTPError.network(let underlying) where transportFailure {
+                } catch HTTPError.network(let underlying, _) where transportFailure {
                     XCTAssertEqual((underlying as? URLError)?.code, .networkConnectionLost)
                 }
                 XCTAssertEqual(stub.requests.count, 1, "operation \(operation): exactly one dispatch, never a refresh or a replay")
@@ -109,12 +109,12 @@ final class AuthDeviceV2Tests: XCTestCase {
     ) {
         let device = AppleDeviceIdentity.current
         let label = "\(request.method) \(request.path)"
-        XCTAssertEqual(request.header("X-WeFlix-Device-Id"), device.id, label, file: file, line: line)
-        XCTAssertEqual(request.header("X-WeFlix-Device-Name"), device.name, label, file: file, line: line)
-        XCTAssertEqual(request.header("X-WeFlix-Device-Platform"), device.platform, label, file: file, line: line)
-        XCTAssertEqual(request.header("X-WeFlix-Client-Family"), device.clientFamily, label, file: file, line: line)
-        XCTAssertEqual(request.header("X-WeFlix-Client"), device.clientName, label, file: file, line: line)
-        XCTAssertEqual(request.header("X-WeFlix-Client-Version"), device.appVersion, label, file: file, line: line)
+        XCTAssertEqual(request.header("X-Silo-Device-Id"), device.id, label, file: file, line: line)
+        XCTAssertEqual(request.header("X-Silo-Device-Name"), device.name, label, file: file, line: line)
+        XCTAssertEqual(request.header("X-Silo-Device-Platform"), device.platform, label, file: file, line: line)
+        XCTAssertEqual(request.header("X-Silo-Client-Family"), device.clientFamily, label, file: file, line: line)
+        XCTAssertEqual(request.header("X-Silo-Client"), device.clientName, label, file: file, line: line)
+        XCTAssertEqual(request.header("X-Silo-Client-Version"), device.appVersion, label, file: file, line: line)
         XCTAssertNil(request.header("authorization"), label, file: file, line: line)
         XCTAssertNil(request.header("x-profile-id"), label, file: file, line: line)
         XCTAssertNil(request.header("x-profile-token"), label, file: file, line: line)

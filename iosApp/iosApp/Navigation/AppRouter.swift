@@ -3,6 +3,9 @@ import SwiftUI
 extension EnvironmentValues {
     /// Set only by library browse surfaces; detail destinations carry a copy in their route.
     @Entry var browseLibraryId: Int? = nil
+    /// The Movies or Shows filter of the library page around a row, set
+    /// with `browseLibraryId`. A collection the row opens keeps it.
+    @Entry var browseMediaScope: LibraryVideoScope? = nil
     /// False where picking a title must not start solo playback (the Watch
     /// Party picker). Cards keep Select but drop their Play/Pause action.
     @Entry var allowsDirectPlayback = true
@@ -112,6 +115,12 @@ final class AppRouter {
             // was open when the menu row was chosen. Any route change, even
             // to Home again under another account or profile, closes them.
             if addProfileRequest != nil { addProfileRequest = nil }
+            #if os(tvOS)
+            // Back reopens the closed profile only from the picker Switch
+            // Profile opened. Any later route, including another account's
+            // picker, belongs to someone else.
+            profileSwitchReturn = nil
+            #endif
             if authState == .needsProfile {
                 // With no account open, or while the person has yet to
                 // choose one, the profile flow starts at Change Account
@@ -155,6 +164,27 @@ final class AppRouter {
     @ObservationIgnored private var sessionReturnPoint: SessionReturnPoint?
     /// The signed-in server, account and profile. Tests replace it.
     @ObservationIgnored var sessionOwner: () -> SessionOwner? = { SessionOwner.current() }
+
+    #if os(tvOS)
+    // MARK: - Leaving Switch Profile
+
+    /// The profile Switch Profile closed and where the person was, while the
+    /// picker it opened is up. Back on that picker reopens both.
+    private(set) var profileSwitchReturn: ProfileSwitchReturn?
+    /// A Back on the picker is reopening the closed profile.
+    private(set) var isCancellingProfileSwitch = false
+    /// One Switch Profile at a time, so a second press can't close the
+    /// picker's return.
+    @ObservationIgnored private var isSwitchingProfile = false
+    /// Advances each time the app leaves the foreground, so a switch or a
+    /// Back still in flight then gives up its way back.
+    @ObservationIgnored private var foregroundSession = 0
+    /// The shell's current page, kept up to date by `TVMainTabView`, so a
+    /// switch started anywhere (Settings too) knows the page under it.
+    @ObservationIgnored var tvShellPlace: TVShellPlace?
+    /// The page a cancelled switch returns to, read by the next shell.
+    @ObservationIgnored private(set) var restoredShellPlace: TVShellPlace?
+    #endif
 
     // MARK: - Temporary Password
 
@@ -350,6 +380,9 @@ final class AppRouter {
     /// Set by the open detail while its TV remote or a TV picker is up.
     /// They live in the detail's own state, which a refit would discard.
     var itemDetailShowsControl = false
+    /// Active detail-owned sheets (such as Add to Collection) that must finish
+    /// dismissing before `refitItemDetail()` reconstructs the presentation.
+    var itemDetailDeferredRefitCount = 0
     /// The season and episode chosen on the open detail's series page, so a
     /// refit reopens it there rather than where it first opened.
     @ObservationIgnored private var itemDetailSeriesSelection: SeriesDetailContext?
@@ -378,7 +411,10 @@ final class AppRouter {
     /// remote, or a TV picker is up over the detail, since the move would
     /// close it; each calls this again once it has dismissed.
     func refitItemDetail() {
-        guard presentedPlayer == nil, !itemDetailShowsControl, var presentation = presentedItemDetail,
+        guard presentedPlayer == nil,
+              !itemDetailShowsControl,
+              itemDetailDeferredRefitCount == 0,
+              var presentation = presentedItemDetail,
               presentation.fillsWindow != fillsWindow(presentation)
         else { return }
         if let selection = itemDetailSeriesSelection {
@@ -399,6 +435,10 @@ final class AppRouter {
     struct PlayerPresentation: Identifiable, Equatable {
         var libraryId: Int? = nil
         let id = UUID()
+        /// The full-screen cover this player shows in. A new cover identity
+        /// dismisses the cover and presents another, so a presentation that
+        /// replaces a player in place keeps the outgoing one's.
+        var coverID = UUID()
         let contentId: String
         let fileId: Int?
         /// The viewer picked `fileId` in a version picker.
@@ -428,6 +468,13 @@ final class AppRouter {
         /// catalog item solely for poster URLs. Either may be nil.
         let posterURL: String?
         let backdropURL: String?
+    }
+
+    /// A presentation as the item of its full-screen cover, keyed on the
+    /// cover rather than on the player inside it.
+    struct PlayerCover: Identifiable {
+        let presentation: PlayerPresentation
+        var id: UUID { presentation.coverID }
     }
 
     var presentedPlayer: PlayerPresentation?
@@ -465,15 +512,19 @@ final class AppRouter {
         if watchPartySheetPresented, presentedPlayer?.watchPartyContext == nil { return }
         pendingWatchPartyPresentation = nil
         guard presentedPlayer?.watchPartyContext != context else { return }
-        // Reuse the active presenter's cover, including a detail-owned player.
-        // Replacing its content avoids racing a dismissal with a new cover.
-        presentedPlayer = PlayerPresentation(libraryId: context.libraryId,
+        // Reuse the active presenter's cover, including a detail-owned player,
+        // and replace only the player inside it. Presenting a new cover would
+        // race its dismissal, and SwiftUI briefly mounts the next player in
+        // the outgoing cover: that player binds the room, then leaves it.
+        var presentation = PlayerPresentation(libraryId: context.libraryId,
             contentId: context.contentId, fileId: context.fileId,
             audioTrackIndex: nil, subtitleTrackIndex: nil,
             startFromBeginning: false, resumePosition: context.startPosition,
             prefersLastUsedVersion: false, returnToContentId: nil,
             detailPresentationID: presentedPlayer?.detailPresentationID ?? currentDetailPresentationID,
             watchPartyContext: context, posterURL: nil, backdropURL: nil)
+        if let presentedPlayer { presentation.coverID = presentedPlayer.coverID }
+        presentedPlayer = presentation
     }
 
     #if os(iOS)
@@ -883,9 +934,9 @@ final class AppRouter {
         // Person pages reached from Cast & Crew belong to the detail card's
         // navigation stack. Keeping them inside the sheet means Back returns to
         // the title the user opened instead of revealing an unrelated route that
-        // was pushed behind the still-presented card.
-        if presentedItemDetail != nil,
-           case .personDetail = route {
+        // was pushed behind the still-presented card. A collection opened
+        // from a title's collections row stays in the card the same way.
+        if presentedItemDetail != nil, route.opensInsideItemDetail {
             appendToItemDetail(route)
             return
         }
@@ -1104,7 +1155,7 @@ final class AppRouter {
         accountSignIn = nil
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: "login", action: "reset")
-        path = NavigationPath()
+        clearStack(before: .needsLogin)
         setAuthState(.needsLogin, reason: "resetToLogin")
     }
 
@@ -1125,7 +1176,7 @@ final class AppRouter {
         }
         loginNotice = nil
         recordScreenBreadcrumb(target: "profileSelection", action: "reset")
-        path = NavigationPath()
+        clearStack(before: .needsProfile)
         choosesAccountFirst = choosingAccountFirst
         setAuthState(.needsProfile, reason: "showProfileSelection")
     }
@@ -1135,7 +1186,7 @@ final class AppRouter {
     func showPasswordChange() {
         loginNotice = nil
         recordScreenBreadcrumb(target: "passwordChange", action: "reset")
-        path = NavigationPath()
+        clearStack(before: .needsPasswordChange)
         setAuthState(.needsPasswordChange, reason: "showPasswordChange")
         passwordChangeAccount = signedInAccount()
     }
@@ -1152,17 +1203,95 @@ final class AppRouter {
     /// User-initiated profile switching has one persistence and cache
     /// boundary regardless of which menu or settings surface initiated it.
     func switchProfile() {
+        #if os(tvOS)
+        guard !isSwitchingProfile else { return }
+        isSwitchingProfile = true
+        #endif
         Task { @MainActor in
-            guard await completeRequestedProfileSwitch() else {
+            #if os(tvOS)
+            defer { isSwitchingProfile = false }
+            let session = foregroundSession
+            let returnPoint = currentReturnPoint()
+            let place = tvShellPlace
+            #endif
+            let result = await completeRequestedProfileSwitch()
+            guard result.switched else {
                 // A refusal here leaves the user on the current screen with no
                 // visible change, which reads as "the app ignored me".
                 Self.recordAuthActionBreadcrumb(reason: "switchProfile", outcome: "refused")
                 return
             }
             pickerRequestedByPerson = true
+            #if os(tvOS)
+            // From a pushed screen (Settings) the shell's stack would pop
+            // while fading out and leave the picker with nothing focused, so
+            // Back would reach the system instead of the picker.
+            withoutStackCrossfade { showProfileSelection() }
+            if let closed = result.closed, authState == .needsProfile, foregroundSession == session {
+                profileSwitchReturn = ProfileSwitchReturn(closed: closed, returnPoint: returnPoint, place: place)
+            }
+            #else
             showProfileSelection()
+            #endif
         }
     }
+
+    #if os(tvOS)
+    /// Back on the picker Switch Profile opened: the closed profile opens
+    /// again, with the proof it had, on the page it was on. If it can't, the
+    /// picker stays.
+    func cancelProfileSwitch() {
+        guard let saved = profileSwitchReturn, !isCancellingProfileSwitch else { return }
+        isCancellingProfileSwitch = true
+        let picker = profileFlowRevision
+        let session = foregroundSession
+        Task { @MainActor in
+            defer { isCancellingProfileSwitch = false }
+            do {
+                try await AuthService.shared.reopenProfile(saved.closed)
+            } catch {
+                // The picker stays, and Back on it now does what it does on
+                // any other picker.
+                Self.recordAuthActionBreadcrumb(reason: "cancelProfileSwitch", outcome: "refused")
+                profileSwitchReturn = nil
+                return
+            }
+            guard await keepReopenedProfile(saved.closed, startedIn: session, onPicker: picker) else { return }
+            StartupContentPrefetcher.prefetchAuthenticatedContent()
+            sessionReturnPoint = saved.returnPoint
+            restoredShellPlace = saved.place
+            resetToHome()
+            // Behind the page, so a slow server never holds the picker.
+            Task { await PlayerSettings.shared.refreshFromServer() }
+        }
+    }
+
+    /// The restored page has been shown.
+    func didRestoreShellPlace() {
+        restoredShellPlace = nil
+    }
+
+    /// The app left the foreground: a picker it comes back to is a fresh
+    /// choice, not one to back out of.
+    func forgetProfileSwitchReturn() {
+        foregroundSession &+= 1
+        profileSwitchReturn = nil
+    }
+
+    /// Whether the reopened profile stays: only while the app never left the
+    /// foreground and the picker Back was pressed on is still the one up.
+    /// Otherwise that screen keeps its route, and the profile closes again
+    /// unless something else already opened Home.
+    private func keepReopenedProfile(_ closed: ClosedProfile, startedIn session: Int, onPicker picker: Int) async -> Bool {
+        if foregroundSession == session, authState == .needsProfile, profileFlowRevision == picker {
+            return true
+        }
+        if authState != .authenticated {
+            _ = await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: closed.profileID)
+        }
+        return false
+    }
+    #endif
 
     /// Transition to the authenticated home screen. After a session expiry,
     /// the same profile of the same account returns to the screens it was on.
@@ -1172,7 +1301,7 @@ final class AppRouter {
         AccountDirectory.shared.reload()
         let returnPoint = sessionReturnPoint
         sessionReturnPoint = nil
-        path = NavigationPath()
+        clearStack(before: .authenticated)
         setAuthState(.authenticated, reason: "resetToHome")
         guard let returnPoint, returnPoint.restores(for: authenticatedOwner) else { return }
         recordScreenBreadcrumb(target: "previous", action: "restoreAfterSessionExpired")
@@ -1191,7 +1320,7 @@ final class AppRouter {
         accountSignIn = nil
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: "serverSetup", action: "reset")
-        path = NavigationPath()
+        clearStack(before: .needsServerSetup)
         skipsSingleProfilePicker = false
         setAuthState(.needsServerSetup, reason: "resetToServerSetup")
     }
@@ -1205,7 +1334,7 @@ final class AppRouter {
         PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
         presentedPlayer = nil
         dismissItemDetail()
-        path = NavigationPath()
+        clearStack(before: state)
         setAuthState(state, reason: "serverResolution")
     }
 
@@ -1277,17 +1406,22 @@ final class AppRouter {
     }
     #endif
 
-    private func completeRequestedProfileSwitch() async -> Bool {
-        if await AuthService.shared.beginExplicitProfileSelection() {
-            return true
-        }
+    /// Whether the switch went ahead and, on Apple TV, the profile it closed.
+    private func completeRequestedProfileSwitch() async -> (switched: Bool, closed: ClosedProfile?) {
         #if os(tvOS)
-        guard await RemotePlaybackIdentityManager.shared.end() else {
-            return false
+        var closing = await AuthService.shared.openProfileForSwitch()
+        if await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: closing?.profileID) {
+            return (true, closing)
         }
-        return await AuthService.shared.beginExplicitProfileSelection()
+        guard await RemotePlaybackIdentityManager.shared.end() else {
+            return (false, nil)
+        }
+        // The remote identity is gone; reopen the profile underneath it.
+        closing = await AuthService.shared.openProfileForSwitch()
+        let switched = await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: closing?.profileID)
+        return (switched, closing)
         #else
-        return false
+        return (await AuthService.shared.beginExplicitProfileSelection(), nil)
         #endif
     }
 
@@ -1394,6 +1528,21 @@ final class AppRouter {
         #endif
     }
 
+    /// Empties the navigation stack ahead of a move to `state`. When the
+    /// state changes, the whole stack crossfades out, so popping it with
+    /// animation shows nothing, and on Apple TV a pop still running in a stack
+    /// that is being removed leaves the next screen refusing programmatic
+    /// focus: Add server from Change Account opened server setup with nothing
+    /// focused. Within the same state the pop animates as usual.
+    private func clearStack(before state: AuthState) {
+        guard !path.isEmpty else { return }
+        if state == authState {
+            path = NavigationPath()
+        } else {
+            withoutStackCrossfade { path = NavigationPath() }
+        }
+    }
+
     /// Records why the next `authState` assignment happens.
     func setAuthState(_ state: AuthState, reason: String) {
         pendingAuthStateReason = reason
@@ -1447,6 +1596,15 @@ struct SessionOwner: Equatable {
         return SessionOwner(serverID: serverID, accountID: accountID, profileID: profileID)
     }
 }
+
+#if os(tvOS)
+/// What Back on the picker Switch Profile opened goes back to.
+struct ProfileSwitchReturn {
+    let closed: ClosedProfile
+    let returnPoint: SessionReturnPoint?
+    let place: TVShellPlace?
+}
+#endif
 
 /// The screens open when a session expired, kept in memory until the next
 /// sign-in reaches Home.
@@ -1561,6 +1719,18 @@ private struct DetailZoomSource: ViewModifier {
             content.matchedTransitionSource(id: id, in: namespace)
         } else {
             content
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+private extension Route {
+    /// Pages pushed inside an open detail card rather than behind it.
+    var opensInsideItemDetail: Bool {
+        switch self {
+        case .personDetail, .libraryCollection, .collectionDetail: true
+        default: false
         }
     }
 }

@@ -37,7 +37,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         )
         XCTAssertEqual(
             PlaybackLanguageOption.languageIdentity("Original"),
-            PlaybackLanguageOption.languageIdentity("X-silo-Original")
+            PlaybackLanguageOption.languageIdentity("X-Silo-Original")
         )
     }
 
@@ -108,7 +108,8 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
     /// table exists to prevent.
     func testPresetTableMatchesTheOtherClients() {
         let expected: [(id: String, label: String, resolution: String, bitrate: Int?)] = [
-            ("auto", "Auto", "auto", nil),
+            ("auto-10mbps", "Auto, up to 10 Mbps", "auto", 10_000),
+            ("auto", "Auto, no limit", "auto", nil),
             ("2160p", "4K", "2160p", nil),
             ("1080p-high", "1080p High", "1080p", 10_000),
             ("1080p", "1080p", "1080p", 6_000),
@@ -154,7 +155,8 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(WeFlixQualityPresets.describe(resolution: "720p", bitrateKbps: 1_800), "720p at 1.8 Mbps")
         // A covered pair answers with the preset's own label.
         XCTAssertEqual(WeFlixQualityPresets.describe(resolution: "720p", bitrateKbps: 4_000), "720p High")
-        XCTAssertEqual(WeFlixQualityPresets.describe(resolution: "auto", bitrateKbps: nil), "Auto")
+        XCTAssertEqual(WeFlixQualityPresets.describe(resolution: "auto", bitrateKbps: 10_000), "Auto, up to 10 Mbps")
+        XCTAssertEqual(WeFlixQualityPresets.describe(resolution: "auto", bitrateKbps: nil), "Auto, no limit")
         XCTAssertEqual(WeFlixQualityPresets.describe(resolution: "2160p", bitrateKbps: nil), "4K")
     }
 
@@ -452,10 +454,10 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         ]
     }
 
-    func testTheCellularPairDefaultsToThe720pPresetAndSavesAPresetAsBothKeys() async throws {
+    func testTheCellularPairDefaultsToAuto10MbpsPresetAndSavesAPresetAsBothKeys() async throws {
         let harness = try PlayerSettingsHarness()
         XCTAssertEqual(harness.settings.cellularQualityAxes, PlayerSettings.defaultCellularQuality)
-        XCTAssertEqual(harness.settings.currentCellularQualityPreset?.id, "720p")
+        XCTAssertEqual(harness.settings.currentCellularQualityPreset?.id, "auto-10mbps")
 
         await harness.settings.refreshFromServer()
         harness.transport.reset()
@@ -502,7 +504,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(harness.settings.cellularQualityAxes, stored)
         XCTAssertTrue(harness.settings.hasDeviceOverride(.cellularQuality))
         #if os(iOS)
-        XCTAssertEqual(harness.settings.playbackQualityAxes(onMeteredNetwork: true), stored)
+        XCTAssertEqual(harness.settings.playbackQualityAxes(for: .metered), stored)
         #endif
 
         // After the upgrade the owed change goes.
@@ -553,9 +555,13 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         await harness.settings.refreshFromServer()
 
         let calls = harness.transport.effectiveCalls()
-        XCTAssertEqual(calls.count, 3, "the player batch, the cellular pair and the buffering mode")
+        XCTAssertEqual(
+            calls.count,
+            4,
+            "the player batch, the cellular pair, the buffering mode, and subtitle brightness"
+        )
         XCTAssertFalse(calls[0].contains(.playbackCellularPreferredQuality))
-        XCTAssertEqual(calls[1], SettingKey.playerCellularQualitySettings)
+        XCTAssertTrue(calls.dropFirst().contains(SettingKey.playerCellularQualitySettings))
         XCTAssertEqual(harness.settings.cellularQualityAxes, AppleQualityAxes(resolution: "480p", bitrateKbps: 1_500))
         XCTAssertFalse(harness.settings.hasDeviceOverride(.cellularQuality), "the profile's value")
     }

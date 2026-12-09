@@ -26,6 +26,8 @@ enum APIv2CatalogRead {
         let effectiveVersionResolution: String?
         let episodeCount: Int64?
         let episodeNumber: Int64?
+        /// The series' episode labels: "air_date" or absent.
+        let episodeLabels: String?
         let extras: [ItemExtraInfo]?
         let firstAirDate: String?
         let genres: [String]
@@ -79,6 +81,9 @@ enum APIv2CatalogRead {
         let tvdbId: String?
         let `type`: String
         let userData: WatchRollup?
+        /// The acting profile's own rating, 1 to 10 (stars times two); absent
+        /// when unrated.
+        let userRating: Int?
         let userState: CatalogItemUserState?
         let versions: [FileVersion]
         let videos: [ItemVideoInfo]?
@@ -104,6 +109,9 @@ enum APIv2CatalogRead {
         let airDate: String?
         let contentId: String
         let episodeNumber: Int64
+        /// The last episode this row's video plays (a multi-episode file);
+        /// absent for a single episode.
+        let episodeNumberEnd: Int64?
         let files: [EpisodeFile]?
         let imdbId: String?
         let machineTranslatedFields: [String]?
@@ -111,12 +119,23 @@ enum APIv2CatalogRead {
         let pendingTranslationLanguage: String?
         let runtime: Int64
         let seasonNumber: Int64
+        /// The later episodes the row's video also plays, in order. The
+        /// season list leaves them out as rows of their own.
+        let spannedEpisodes: [SpannedEpisode]?
         let stillThumbhash: String?
         @ArtworkURL var stillUrl: String?
         let title: String
         let tmdbId: String?
         let tvdbId: String?
         let userData: WatchRollup?
+    }
+
+    struct SpannedEpisode: Decodable {
+        let contentId: String
+        let episodeNumber: Int64
+        let machineTranslatedFields: [String]?
+        let overview: String?
+        let title: String
     }
 
     struct Person: Decodable {
@@ -223,6 +242,8 @@ enum APIv2CatalogRead {
     struct CatalogItemUserState: Decodable {
         let inWatchlist: Bool
         let isFavorite: Bool
+        /// Required since the server added Not interested; absent before.
+        let notInterested: Bool?
         let played: Bool
         /// Present on a series or season the profile has not finished.
         let unplayedCount: Int64?
@@ -354,6 +375,10 @@ enum APIv2CatalogRead {
         let seriesTitle: String?
         let seasonNumber: Int?
         let episodeNumber: Int?
+        /// An episode of a date-labeled series: "air_date", with the
+        /// episode's `airDate`. Absent from older servers.
+        let episodeLabels: String?
+        let airDate: String?
         let effectiveSubtitleLanguage: String?
         let effectiveSubtitleMode: String?
         let effectiveShowForcedSubtitles: Bool?

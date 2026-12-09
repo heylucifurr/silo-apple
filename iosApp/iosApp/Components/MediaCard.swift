@@ -35,18 +35,57 @@ func mediaCardAccessibilityLabel(
     return components.joined(separator: ", ")
 }
 
+/// What a screen reader reads for an episode card in a season rail: a
+/// multi-episode video reads its range, its first episode's title and its
+/// episode count ("Season 1, Episodes 4 to 5, Aliens of London (1), 2 episodes, …").
+func episodeRailAccessibilityLabel(
+    for episode: EpisodeListItem,
+    isCurrent: Bool,
+    isPlayed: Bool,
+    episodeLabels: String? = nil,
+    locale: Locale = AppLanguage.formattingLocale
+) -> String {
+    episodeRailAccessibilityLabel(
+        seasonNumber: episode.seasonNumber,
+        episodeNumber: episode.episodeNumber,
+        episodeNumberEnd: episode.episodeNumberEnd,
+        title: episode.title,
+        metadata: [episode.rangeCountText(locale: locale), EpisodeCardCaption.railMetadata(for: episode)]
+            .compactMap { $0 }.joined(separator: ", "),
+        isCurrent: isCurrent,
+        isPlayed: isPlayed,
+        episodeLabels: episodeLabels,
+        airDate: episode.airDate,
+        locale: locale
+    )
+}
+
 func episodeRailAccessibilityLabel(
     seasonNumber: Int,
     episodeNumber: Int,
+    episodeNumberEnd: Int? = nil,
     title: String?,
     metadata: String?,
     isCurrent: Bool,
     isPlayed: Bool,
+    episodeLabels: String? = nil,
+    airDate: String? = nil,
     locale: Locale = AppLanguage.formattingLocale
 ) -> String {
-    var components = [EpisodeCardCaption.spokenCode(season: seasonNumber, episode: episodeNumber, locale: locale)]
-    if let title, !title.isEmpty {
-        components.append(title)
+    var components: [String] = []
+    if let name = EpisodeLabel.datedSeriesName(
+        title: title, season: seasonNumber, episode: episodeNumber, end: episodeNumberEnd, style: .spoken,
+        labels: episodeLabels, airDate: airDate, locale: locale
+    ) {
+        // A date-labeled series (sports): the code means nothing.
+        components.append(name)
+    } else {
+        components.append(EpisodeLabel.code(
+            season: seasonNumber, episode: episodeNumber, end: episodeNumberEnd, style: .spoken, locale: locale
+        ))
+        if let title, !title.isEmpty {
+            components.append(title)
+        }
     }
     if let metadata, !metadata.isEmpty {
         components.append(metadata)
@@ -99,6 +138,7 @@ struct MediaCard: View {
     /// An episode card's series and episode. When set, a tap opens the
     /// series on that episode instead of loading the episode first.
     var seriesContext: SeriesDetailContext? = nil
+    var collectionTargetTitle: String? = nil
     /// The item behind the card. A tap offers it to the page it opens,
     /// which draws from it until its own detail loads.
     var detailSeedSource: DetailSeedSource? = nil
@@ -137,6 +177,7 @@ struct MediaCard: View {
     @State private var personalState = MediaCardPersonalState()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
     #if !os(tvOS)
+    @State private var isShowingAddToCollection = false
     @Environment(AppRouter.self) private var router
     @Environment(\.browseLibraryId) private var browseLibraryId
     #endif
@@ -207,6 +248,14 @@ struct MediaCard: View {
         }
         .onChange(of: userState) { _, _ in
             personalState.reset()
+        }
+        .sheet(isPresented: $isShowingAddToCollection) {
+            if let targetId = addToCollectionTargetId {
+                IOSAddToCollectionSheet(
+                    contentId: targetId,
+                    itemTitle: seriesContext != nil ? collectionTargetTitle : title
+                )
+            }
         }
         .frame(width: cardWidth)
         #endif
@@ -283,21 +332,41 @@ struct MediaCard: View {
 
     private var isInWatchlist: Bool { personalState.inWatchlist(userState) }
 
+    private var offersNotInterested: Bool {
+        hasPersonalActions && MediaCardPersonalState.offersNotInterested(type: mediaType, userState)
+    }
+
     private var canSetWatched: Bool {
         onSetWatched != nil || (hasPersonalActions && aspect != .square)
     }
 
     private var hasStateActions: Bool { hasPersonalActions || canSetWatched }
 
+    private var addToCollectionTargetId: String? {
+        guard hasPersonalActions else { return nil }
+        if let mediaType, WeFlixMediaType.isEpisode(mediaType) {
+            return seriesContext?.seriesContentId
+        }
+        return seriesContext?.seriesContentId ?? contentId
+    }
+
     private var stateMenu: MediaStateMenuItems {
-        MediaStateMenuItems(
+        #if !os(tvOS)
+        let addToCollectionAction: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
+        #else
+        let addToCollectionAction: (() -> Void)? = nil
+        #endif
+        return MediaStateMenuItems(
             isWatched: isPlayed,
             isFavorite: isFavorite,
             inWatchlist: isInWatchlist,
+            isNotInterested: personalState.isNotInterested(userState),
             isUpdating: personalState.feedback.isUpdating,
             onToggleWatched: canSetWatched ? toggleWatched : nil,
             onToggleFavorite: hasPersonalActions ? togglePersonalFavorite : nil,
-            onToggleWatchlist: hasPersonalActions ? togglePersonalWatchlist : nil
+            onToggleWatchlist: hasPersonalActions ? togglePersonalWatchlist : nil,
+            onToggleNotInterested: offersNotInterested ? toggleNotInterested : nil,
+            onAddToCollection: addToCollectionAction
         )
     }
 
@@ -322,6 +391,11 @@ struct MediaCard: View {
     private func togglePersonalWatchlist() {
         guard let contentId else { return }
         personalState.toggleWatchlist(contentId: contentId, from: userState, onApplied: onUserStateChanged)
+    }
+
+    private func toggleNotInterested() {
+        guard let contentId else { return }
+        personalState.toggleNotInterested(contentId: contentId, from: userState, onApplied: onUserStateChanged)
     }
 
     private var cardContent: some View {

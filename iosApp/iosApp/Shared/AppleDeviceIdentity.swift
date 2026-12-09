@@ -181,7 +181,7 @@ extension AppleDeviceIdentity {
         // with identical values, so a server built against either naming
         // resolves the same device. The `X-Silo-` copy can be dropped once no
         // supported server reads it.
-        for prefix in ["X-WeFlix-", "X-Silo-"] {
+        for prefix in ["X-Silo-", "X-Silo-"] {
             for (suffix, value) in values where !value.isEmpty {
                 request.setValue(value, forHTTPHeaderField: prefix + suffix)
             }

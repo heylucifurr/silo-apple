@@ -3,11 +3,12 @@ import SwiftUI
 func libraryCollectionAccessibilityLabel(
     _ collection: LibraryCollection,
     showItemCount: Bool = true,
+    byline: String? = nil,
     locale: Locale
 ) -> String {
-    let type = collection.kind == .userCollections
+    let type = byline ?? (collection.kind == .userCollections
         ? AppLanguage.string(.collectionsUserCollection, locale: locale)
-        : collection.collectionType?.capitalized ?? AppLanguage.string(.collectionsCollection, locale: locale)
+        : collection.collectionType?.capitalized ?? AppLanguage.string(.collectionsCollection, locale: locale))
     let count = if let itemCount = collection.itemCount {
         AppLanguage.string(.collectionsItemCount(count: itemCount, LocaleFormat.groupedCount(itemCount, locale: locale)), locale: locale)
     } else {
@@ -212,7 +213,7 @@ struct CollectionsView: View {
 
     private func collectionRow(_ collection: UserCollection) -> some View {
         Button {
-            router.navigate(to: .collectionDetail(collectionId: collection.id))
+            router.navigate(to: .collectionDetail(collectionId: collection.id, title: collection.name))
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -673,10 +674,13 @@ struct LibraryCollectionsView: View {
     }
 }
 
-private struct LibraryCollectionCard: View {
+struct LibraryCollectionCard: View {
     let collection: LibraryCollection
     let cardWidthOverride: CGFloat?
     var showItemCount = true
+    /// Replaces the type line under the name, as "by Name" does for another
+    /// profile's collection in a Home or library row.
+    var byline: String? = nil
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.locale) private var locale
 
@@ -685,7 +689,12 @@ private struct LibraryCollectionCard: View {
             ?? (WeFlixTheme.posterCardWidth * uiCustomization.cardPresentation.posterSize.scale)
     }
     private var cardHeight: CGFloat {
-        cardWidth * (WeFlixTheme.posterCardHeight / WeFlixTheme.posterCardWidth)
+        Self.artworkSize(width: cardWidth).height
+    }
+
+    /// The poster's size at `width`, as the card draws and decodes it.
+    static func artworkSize(width: CGFloat) -> CGSize {
+        CGSize(width: width, height: width * (WeFlixTheme.posterCardHeight / WeFlixTheme.posterCardWidth))
     }
 
     var body: some View {
@@ -754,6 +763,7 @@ private struct LibraryCollectionCard: View {
     }
 
     private var typeLabel: String {
+        if let byline { return byline }
         if collection.kind == .userCollections {
             return AppLanguage.string(.collectionsUserCollection, locale: locale)
         }
@@ -813,23 +823,41 @@ struct LibraryCollectionDetailView: View {
         .refreshable {
             await loadItems(reset: true)
         }
+        // Adding or removing a title from this personal collection elsewhere
+        // reloads the grid.
+        .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { note in
+            guard kind == .userCollections, (note.object as? String) == collectionId else { return }
+            Task { await loadItems(reset: true) }
+        }
+        #if os(tvOS)
+        .tvActionPopoverHost()
+        #endif
     }
 
     private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: WeFlixTheme.padding) {
-                HStack(spacing: WeFlixTheme.padding) {
+                HStack(spacing: 12) {
                     if offersShuffle {
                         ShuffleButton(isStarting: shuffleLauncher.isStarting) {
                             shuffleLauncher.start(ShuffleScopeRequest(kind: shuffleKind, id: collectionId), router: router)
                         }
+                    }
+                    if kind == nil || kind == .regular {
+                        CollectionPinActionBar(
+                            collectionId: collectionId,
+                            title: title,
+                            isUserCollection: false,
+                            sourceLibraryId: libraryId
+                        )
+                        .id("\(collectionId)-\(libraryId)")
                     }
                     Text(countLabel)
                         .font(.weFlixCaption)
                         .foregroundColor(.weFlixSecondaryText)
                 }
                 #if os(tvOS)
-                // Up from any grid column reaches the Shuffle button.
+                // Up from any grid column reaches Shuffle & Pin to Home.
                 .focusSection()
                 #endif
 

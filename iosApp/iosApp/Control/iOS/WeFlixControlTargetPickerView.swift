@@ -4,6 +4,10 @@ import SwiftUI
 struct WeFlixControlTargetPickerView: View {
     let request: WeFlixControlPlaybackRequest?
     let controller: WeFlixControlClient
+    /// When provided for a play request, called synchronously on tap before
+    /// dismissing so the caller can open the remote sheet cleanly once the
+    /// picker sheet finishes dismissing while connect + handoff run in parallel.
+    var onStartPlay: ((WeFlixControlTarget, WeFlixControlPlaybackRequest) -> Void)? = nil
 
     @State private var browser = WeFlixControlBrowser()
     @State private var searchTimedOut = false
@@ -61,7 +65,7 @@ struct WeFlixControlTargetPickerView: View {
         }
     }
 
-    /// The phone can't open WeFlix on a Roku, so when the Roku it last
+    /// The phone can't open Silo on a Roku, so when the Roku it last
     /// controlled hasn't turned up by the end of the search, the picker says
     /// how to bring it back.
     private var missingRokuHint: LocalizedStringResource? {
@@ -72,13 +76,19 @@ struct WeFlixControlTargetPickerView: View {
     private var foundList: some View {
         List(displayedTargets) { target in
             Button {
-                Task {
-                    if let request {
-                        await controller.play(on: target, request: request)
+                if let request {
+                    if let onStartPlay {
+                        onStartPlay(target, request)
+                        dismiss()
                     } else {
-                        await controller.connect(to: target)
+                        controller.startPlay(on: target, request: request, presentRemote: true)
+                        dismiss()
                     }
-                    dismiss()
+                } else {
+                    Task {
+                        await controller.connect(to: target)
+                        dismiss()
+                    }
                 }
             } label: {
                 HStack(spacing: 12) {

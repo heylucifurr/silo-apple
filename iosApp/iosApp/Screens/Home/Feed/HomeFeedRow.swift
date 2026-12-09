@@ -11,6 +11,10 @@ struct HomeFeedRow: View {
     /// Long-press actions, forwarded to every card in the row.
     var onRemoveFromContinueWatching: ((SectionItem) -> Void)? = nil
     var onSetWatched: ((SectionItem, Bool) async -> Bool)? = nil
+    /// Long-press quick customization actions on the section header.
+    var onMoveToTop: (() -> Void)? = nil
+    var onHideRow: (() -> Void)? = nil
+    var onCustomizeHome: (() -> Void)? = nil
     @State private var visibleItemId: String?
     @Environment(AppRouter.self) private var router
     @Environment(\.browseLibraryId) private var browseLibraryId
@@ -65,14 +69,26 @@ struct HomeFeedRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: HomeFeedMetrics.headerGap) {
-            HomeSectionHeader(
-                title: section.displayTitle(in: locale),
-                icon: isResume ? "play.circle.fill" : nil,
-                action: exploreAll
+        if section.holdsCollections {
+            HomeCollectionsRow(
+                section: section,
+                onMoveToTop: onMoveToTop,
+                onHideRow: onHideRow,
+                onCustomizeHome: onCustomizeHome
             )
+        } else {
+            VStack(alignment: .leading, spacing: HomeFeedMetrics.headerGap) {
+                HomeSectionHeader(
+                    title: section.displayTitle(in: locale),
+                    icon: isResume ? "play.circle.fill" : nil,
+                    action: exploreAll,
+                    onMoveToTop: onMoveToTop,
+                    onHideRow: onHideRow,
+                    onCustomizeHome: onCustomizeHome
+                )
 
-            rowScroller
+                rowScroller
+            }
         }
     }
 
@@ -87,12 +103,23 @@ struct HomeFeedRow: View {
                 )
                 visibleItemId = initialId
             }
-            .onChange(of: section.items.map(\.contentId)) { _, newIds in
-                let preferred = newIds.contains(visibleItemId ?? "")
-                    ? visibleItemId
-                    : newIds.first
-                visibleItemId = preferred
+            .onChange(of: section.items.map(\.contentId)) { oldIds, newIds in
+                visibleItemId = Self.scrollAnchorId(keeping: visibleItemId, from: oldIds, to: newIds)
             }
+    }
+
+    /// The card a row stays parked on when its items change. Removing the card
+    /// at the scroll anchor keeps the row where it was by settling on the card
+    /// that slid into its place, or the one before it when it was last, rather
+    /// than sending the row back to its start.
+    static func scrollAnchorId(keeping currentId: String?, from oldIds: [String], to newIds: [String]) -> String? {
+        guard let currentId else { return newIds.first }
+        if newIds.contains(currentId) { return currentId }
+        guard let oldIndex = oldIds.firstIndex(of: currentId) else { return newIds.first }
+        let remaining = Set(newIds)
+        return oldIds[oldIndex...].first(where: remaining.contains)
+            ?? oldIds[..<oldIndex].last(where: remaining.contains)
+            ?? newIds.first
     }
 
     private var cardsScroll: some View {
@@ -145,7 +172,11 @@ struct HomeFeedRow: View {
             .phoneMediaRailBounds()
             .mouseDragScrolling()
         }
+        #if os(iOS)
+        .statusColumnRailBleed(gutter: HomeFeedMetrics.gutter)
+        #else
         .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
+        #endif
         .scrollClipDisabled()
     }
 

@@ -44,6 +44,12 @@ class ItemDetailViewModel {
     /// loads, for a movie in no box set, and for anything but a movie.
     private(set) var boxSet: CatalogBoxSetDetail?
     @ObservationIgnored private var boxSetTask: Task<Void, Never>?
+    /// The collections holding the movie or series, drawn as a row on its
+    /// page. Nil while it loads, when the first read fails, on a server
+    /// without the read, and for anything but a movie or series. A failed
+    /// reread keeps the last answer.
+    private(set) var itemCollections: CatalogItemCollections?
+    @ObservationIgnored private var itemCollectionsTask: Task<Void, Never>?
 
     // Catalog metadata and the hierarchy finish independently. An empty array
     // is only an empty result after its request has succeeded.
@@ -68,6 +74,7 @@ class ItemDetailViewModel {
         detailLoadGeneration += 1
         _ = beginDetailWrite()
         boxSetTask?.cancel()
+        itemCollectionsTask?.cancel()
         seasonsLoadGeneration += 1
         episodeLoadGeneration += 1
         episodePersonalListRefreshGeneration += 1
@@ -218,6 +225,28 @@ class ItemDetailViewModel {
     var isFavorite = false
     var inWatchlist = false
     var isWatched = false
+    /// Nil when the page can't offer Not interested: anything but a movie or
+    /// series, or a server that predates the mark.
+    var isNotInterested: Bool?
+    /// The viewer's own rating of this movie or series, 1 to 10 (stars times
+    /// two), nil when unrated. Shows a change at once, before the server
+    /// confirms it; a failed change puts back `confirmedUserRating`. On a
+    /// series page it is the series' rating, never the episode's.
+    private(set) var userRating: Int?
+    /// The last rating the server reported or accepted for this page's item.
+    @ObservationIgnored private var confirmedUserRating: Int?
+    /// Items with a rating write in flight, each with the newest value chosen
+    /// while it runs. One write per item at a time.
+    @ObservationIgnored private var ratingWrites: [String: QueuedRating] = [:]
+    /// Bumped by every rating change, so a detail load that began before it
+    /// does not seed the older rating. Kept apart from
+    /// `userStateMutationGeneration`: a favorite or watchlist tap during a
+    /// load must not stop the fetched rating from being taken.
+    @ObservationIgnored private var ratingMutationGeneration = 0
+    /// The item whose rating changed on this page since a load last seeded
+    /// it. Until then `userRating` is newer than any payload for that item,
+    /// so details published or cached meanwhile carry it.
+    @ObservationIgnored private var ratedContentId: String?
     /// Invalidates favorite/watchlist lookups that began before a local
     /// mutation. Without this, a slow entry load can overwrite an optimistic
     /// button tap and put the stale pair back into `ResponseCache`.
@@ -292,8 +321,13 @@ class ItemDetailViewModel {
         if let detail, detail.contentId != contentId {
             boxSetTask?.cancel()
             boxSet = nil
+            itemCollectionsTask?.cancel()
+            itemCollections = nil
             self.detail = nil
             seedArtwork = nil
+            userRating = nil
+            confirmedUserRating = nil
+            ratedContentId = nil
             resetSeriesState()
         }
         if detail?.contentId != contentId {
@@ -363,6 +397,7 @@ class ItemDetailViewModel {
 
         do {
             let userStateGeneration = userStateMutationGeneration
+            let ratingGeneration = ratingMutationGeneration
             personalStateOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
 
             let item: ItemDetail
@@ -378,14 +413,21 @@ class ItemDetailViewModel {
             // payload, so it still applies to a superseded load; an absent
             // `user_state` keeps whatever was hydrated from cache.
             if let userState = item.userState,
-               !Task.isCancelled, loadGeneration == detailLoadGeneration,
-               userStateMutationGeneration == userStateGeneration {
-                isFavorite = userState.isFavorite
-                inWatchlist = userState.inWatchlist
-                ResponseCache.shared.set(
-                    UserItemState(isFavorite: userState.isFavorite, inWatchlist: userState.inWatchlist),
-                    for: CacheKey.itemUserState(contentId)
-                )
+               !Task.isCancelled, loadGeneration == detailLoadGeneration {
+                if userStateMutationGeneration == userStateGeneration {
+                    isFavorite = userState.isFavorite
+                    inWatchlist = userState.inWatchlist
+                    isNotInterested = NotInterestedSync.canMark(item.type) ? userState.notInterested : nil
+                    ResponseCache.shared.set(
+                        UserItemState(isFavorite: userState.isFavorite, inWatchlist: userState.inWatchlist),
+                        for: CacheKey.itemUserState(contentId)
+                    )
+                } else if isNotInterested == nil {
+                    // A favorite or watchlist change raced this load. Not
+                    // interested can't have changed, since the page couldn't
+                    // offer it yet, so take the server's value.
+                    isNotInterested = NotInterestedSync.canMark(item.type) ? userState.notInterested : nil
+                }
             }
             let enriched = await adoptDetail(
                 item,
@@ -400,12 +442,17 @@ class ItemDetailViewModel {
             // under the user).
             guard let enriched else { return }
 
-            // A Watched tap made while this request was in flight wins.
+            // A Watched tap or rating change made while this request was in
+            // flight wins.
             if userStateMutationGeneration == userStateGeneration {
                 isWatched = enriched.userData?.played ?? false
             }
+            if ratingMutationGeneration == ratingGeneration {
+                seedUserRating(from: enriched)
+            }
 
             refreshBoxSet(for: enriched)
+            refreshItemCollections(for: enriched)
 
             #if os(tvOS)
             if cachedDetailForRelatedStructure != nil {
@@ -509,6 +556,35 @@ class ItemDetailViewModel {
         }
     }
 
+    /// Rereads the collections row after a collection's titles change, for
+    /// example when this title is added to one from its own page.
+    func reloadItemCollections() {
+        guard let detail else { return }
+        refreshItemCollections(for: detail)
+    }
+
+    /// Reads the collections holding the movie or series beside the page's
+    /// own refresh. As with the box set and on web, a failed reread keeps
+    /// the row on screen; the server answering "none" removes it.
+    private func refreshItemCollections(for item: ItemDetail) {
+        itemCollectionsTask?.cancel()
+        guard WeFlixMediaType.isMovieLibrary(item.type) || WeFlixMediaType.isSeries(item.type) else {
+            itemCollections = nil
+            return
+        }
+        let contentId = item.contentId
+        itemCollectionsTask = Task { [weak self, libraryId] in
+            let fresh: CatalogItemCollections?
+            do {
+                fresh = try await WeFlixAPI.shared.itemCollections(contentId: contentId, libraryId: libraryId)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled, self.detail?.contentId == contentId else { return }
+            if self.itemCollections != fresh { self.itemCollections = fresh }
+        }
+    }
+
     /// Claim the right to publish into `detail`, invalidating any write that
     /// claimed earlier and hasn't landed yet.
     private func beginDetailWrite() -> Int {
@@ -549,6 +625,7 @@ class ItemDetailViewModel {
         PosterImageCache.prefetchVisibleMovieCast(for: item)
         #endif
 
+        let item = carryingPageRating(item)
         let initial: ItemDetail
         if item.supportsPlaybackMetadata,
            let cachedWatchDetail: WatchDetail = ResponseCache.shared.get(
@@ -571,13 +648,15 @@ class ItemDetailViewModel {
 
         playbackEnrichmentTask = Task { [weak self] in
             guard let self,
-                  let enriched = await self.enrichPlaybackMetadata(
+                  let fetched = await self.enrichPlaybackMetadata(
                       for: item,
                       contentId: contentId,
                       coalescesMetadataRequest: coalescesMetadataRequest
                   ),
                   !Task.isCancelled,
                   generation == self.detailGeneration else { return }
+            // The rating may have changed while `/watch` was in flight.
+            let enriched = self.carryingPageRating(fetched)
 
             self.detail = enriched
             #if DEBUG
@@ -700,6 +779,7 @@ class ItemDetailViewModel {
             if cached.hasWatchDetailSubtitlePolicy == true { DetailLoadTrace.mark(.playbackMetadata) }
             #endif
             isWatched = cached.userData?.played ?? false
+            seedUserRating(from: cached)
 
             if cached.type == "series" {
                 seriesContentId = contentId
@@ -723,6 +803,7 @@ class ItemDetailViewModel {
                 isFavorite = userState.isFavorite
                 inWatchlist = userState.inWatchlist
                 isWatched = userState.played
+                isNotInterested = NotInterestedSync.canMark(seed.type) ? userState.notInterested : nil
             }
             if seed.type == "series" {
                 seriesContentId = contentId
@@ -1237,7 +1318,9 @@ class ItemDetailViewModel {
         guard let playedIndex = ordered.firstIndex(where: { $0.seasonNumber == playback.seasonNumber }) else {
             return nil
         }
-        if !loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId }) {
+        // An episode a multi-episode video plays (E16 of E15–E16) counts as
+        // loaded when the row that plays it is.
+        if loadedSeriesEpisodes.row(for: playback.episodeContentId) == nil {
             // Autoplay can carry playback into a season the page is not showing.
             guard await selectSeasonForPlaybackReturn(ordered[playedIndex], fetchEpisodes: fetchEpisodes) else {
                 return nil
@@ -1251,8 +1334,7 @@ class ItemDetailViewModel {
         guard let next = ordered[(playedIndex + 1)...].first(where: {
             $0.episodeCount > 0 && !($0.isSpecials == true || $0.seasonNumber == 0)
         }) else {
-            return loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId })
-                ? playback.episodeContentId : nil
+            return loadedSeriesEpisodes.row(for: playback.episodeContentId)?.contentId
         }
         guard await selectSeasonForPlaybackReturn(next, fetchEpisodes: fetchEpisodes),
               let first = episodes.first,
@@ -1629,6 +1711,129 @@ class ItemDetailViewModel {
         }
     }
 
+    /// Marks or clears Not interested on this movie or series.
+    func toggleNotInterested() async {
+        guard let contentId = detail?.contentId, let current = isNotInterested else { return }
+        userStateMutationGeneration += 1
+        let requested = !current
+        isNotInterested = requested
+        let outcome = await dispatchPersonalState(.notInterested, contentId: contentId, to: requested)
+        if outcome == .applied {
+            NotInterestedSync.applied(contentId: contentId, marked: requested)
+        } else {
+            if isNotInterested == requested { isNotInterested = current }
+            personalStateNotice = PersonalStateNotice(outcome)
+        }
+    }
+
+    /// Whether this page offers the viewer's own rating: a loaded movie or
+    /// series page, not the card's provisional copy.
+    var canRate: Bool {
+        guard let detail, !isDetailProvisional else { return false }
+        return WeFlixMediaType.isMovieLibrary(detail.type) || WeFlixMediaType.isSeries(detail.type)
+    }
+
+    /// Sets the viewer's rating of this movie or series to `score` (1 to 10,
+    /// stars times two), or removes it when `score` is nil or 0. Values above
+    /// 10 are sent as 10.
+    ///
+    /// `userRating` changes at once. Writes go out one at a time: a value
+    /// chosen while one is in flight replaces any queued value and is sent
+    /// when that write answers, unless it equals what the server just
+    /// accepted. A value equal to the confirmed one sends nothing. On a
+    /// failed or unanswered write `userRating` returns to the last confirmed
+    /// value, any queued value is dropped, and `personalStateNotice` is set.
+    /// A detail load that began before the change cannot overwrite it.
+    ///
+    /// Returns when this call's write and any value queued behind it have
+    /// answered, or at once when the value only joined the queue.
+    /// `send` replaces the network write in tests.
+    func setRating(
+        _ score: Int?,
+        send: ((_ contentId: String, _ score: Int?) async -> PersonalStateOutcome)? = nil
+    ) async {
+        guard canRate, let contentId = detail?.contentId else { return }
+        let requested = score.flatMap { $0 > 0 ? min($0, 10) : nil }
+        ratingMutationGeneration += 1
+        ratedContentId = contentId
+        userRating = requested
+        writeBackRating(requested, contentId: contentId)
+        if ratingWrites[contentId] != nil {
+            ratingWrites[contentId] = QueuedRating(score: requested)
+            return
+        }
+        ratingWrites[contentId] = QueuedRating(score: nil, isEmpty: true)
+        defer { ratingWrites[contentId] = nil }
+
+        var next = requested
+        while true {
+            if next != confirmedUserRating {
+                let outcome: PersonalStateOutcome
+                if let send {
+                    outcome = await send(contentId, next)
+                } else {
+                    outcome = await dispatchRating(contentId: contentId, score: next)
+                }
+                guard detail?.contentId == contentId else {
+                    // The page moved to another item; its state is not ours.
+                    // Applied or not, drop that item's cached detail, which
+                    // still holds the optimistic rating.
+                    invalidateRelatedCaches(contentId: contentId)
+                    return
+                }
+                guard outcome == .applied else {
+                    // Nothing after the last confirmed value is shown as saved.
+                    userRating = confirmedUserRating
+                    writeBackRating(confirmedUserRating, contentId: contentId)
+                    personalStateNotice = PersonalStateNotice(outcome)
+                    return
+                }
+                confirmedUserRating = next
+                // A load that began before the server accepted this value
+                // must not land the older one over it.
+                ratingMutationGeneration += 1
+                invalidateRelatedCaches(contentId: contentId)
+            }
+            guard let queued = ratingWrites[contentId], !queued.isEmpty else { return }
+            ratingWrites[contentId] = QueuedRating(score: nil, isEmpty: true)
+            next = queued.score
+        }
+    }
+
+    private func dispatchRating(contentId: String, score: Int?) async -> PersonalStateOutcome {
+        let owner = await currentPersonalStateOwner()
+        return await PersonalStateSync.outcome {
+            guard let owner else { throw HTTPError.requestIdentityChanged }
+            try await PersonalStateSync.setRating(contentId: contentId, to: score, owner: owner)
+        }
+    }
+
+    /// Takes the server's rating from a loaded or cached detail. Callers
+    /// skip it while a rating change is newer than the payload.
+    private func seedUserRating(from item: ItemDetail) {
+        guard ratingWrites[item.contentId] == nil else { return }
+        userRating = item.userRating
+        confirmedUserRating = item.userRating
+        ratedContentId = nil
+    }
+
+    /// `item` with this page's rating, when the rating changed here after
+    /// the payload could have been read.
+    private func carryingPageRating(_ item: ItemDetail) -> ItemDetail {
+        guard ratedContentId == item.contentId, item.userRating != userRating else { return item }
+        var item = item
+        item.userRating = userRating
+        return item
+    }
+
+    /// Keeps the cached detail in step with the page, so reopening it inside
+    /// the cache window shows the same rating before the server answers.
+    private func writeBackRating(_ score: Int?, contentId: String) {
+        ResponseCache.shared.update(CacheKey.itemDetail(contentId, libraryId: libraryId), as: ItemDetail.self) {
+            $0.userRating = score
+        }
+    }
+
     /// Mark the detail item (and, for series/seasons, its leaf episodes)
     /// as watched or unwatched through POST / DELETE
     /// `/api/v2/watched/{id}`; the server resolves the targets.
@@ -1897,6 +2102,14 @@ enum ItemDetailViewModelError: LocalizedError {
     }
 }
 
+/// A rating chosen while an earlier write for the same item is in flight.
+/// `isEmpty` means nothing is queued; otherwise `score` is the value to send
+/// next, where nil removes the rating.
+private struct QueuedRating {
+    var score: Int?
+    var isEmpty = false
+}
+
 /// User-state pair cached alongside an item detail so a returning view
 /// renders the correct favorite / watchlist buttons before the detail
 /// read returns its `user_state`.
@@ -1916,6 +2129,19 @@ extension ItemDetail {
     /// seasons and episodes carry theirs on the episode rows instead.
     var supportsPlaybackMetadata: Bool {
         type != "series" && type != "season" && type != "episode"
+    }
+
+    /// The versions a detail page lists once `/watch` answers. `/watch`
+    /// answers every version the profile can play, while a catalog read
+    /// made with a library lists only that library's when the server scopes
+    /// versions to the library. The catalog decides which files are listed;
+    /// `/watch` supplies their fields. Without a catalog list, every `/watch`
+    /// version is listed.
+    func listedVersions(from watchVersions: [FileVersion]) -> [FileVersion] {
+        guard let versions, !versions.isEmpty else { return watchVersions }
+        let listed = Set(versions.map(\.fileId))
+        let scoped = watchVersions.filter { listed.contains($0.fileId) }
+        return scoped.isEmpty ? versions : scoped
     }
 
     /// This catalog payload with the playback-only fields of `watchDetail`
@@ -1974,9 +2200,10 @@ extension ItemDetail {
             episodeNumber: episodeNumber,
             episodeCount: episodeCount,
             airDate: airDate,
+            episodeLabels: episodeLabels,
             isSpecials: isSpecials,
             userData: userData,
-            versions: watchDetail.versions,
+            versions: listedVersions(from: watchDetail.versions),
             playbackVariants: playbackVariants,
             subtitles: watchDetail.subtitles,
             intro: watchDetail.intro,
@@ -1995,7 +2222,8 @@ extension ItemDetail {
             videos: videos,
             extras: extras,
             machineTranslatedFields: machineTranslatedFields,
-            themes: themes
+            themes: themes,
+            userRating: userRating
         )
     }
 }

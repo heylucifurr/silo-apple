@@ -9,18 +9,50 @@ struct WeFlixControlMiniBar: View {
     let controller: WeFlixControlClient
     var style: NowPlayingBarStyle = .card
     @State private var artwork = WeFlixControlArtworkResolver()
+    @State private var spoilers = EpisodeSpoilerPreferences.shared
     /// `.inline` is the minimized-tab-bar slot — collapse to a single line so the
     /// bar fits the compact pill without truncating.
     @Environment(\.nowPlayingAccessoryIsInline) private var isInline
 
     private var targetName: String {
-        controller.engagedTargetName ?? "weflix TV"
+        controller.engagedTargetName ?? "Silo TV"
     }
 
     /// The TV is reachable and playing: only then is there a title to show
     /// and a player for Play/Pause to reach.
     private var isPlayingTitle: Bool {
         !controller.isReconnecting && controller.hasRemotePlayback
+    }
+
+    /// True while a launch/switch is in flight or the TV player is still
+    /// loading its first frame.
+    private var isStartingOrSwitching: Bool {
+        guard !controller.isReconnecting else { return false }
+        if controller.pendingLaunch != nil { return true }
+        guard let state = controller.state, controller.hasRemotePlayback else { return false }
+        return state.isLoading && !state.isPlaying && state.duration <= 0
+    }
+
+    private var displayedContentId: String? {
+        controller.pendingLaunch?.contentId ?? controller.state?.contentId
+    }
+
+    private var displayedTilePosterSlot: WeFlixControlArtworkSlot? {
+        if let pending = controller.pendingLaunch {
+            if let slot = pending.tilePosterSlot ?? pending.posterSlot { return slot }
+            guard let contentId = pending.contentId,
+                  !contentId.isEmpty,
+                  artwork.artworkContentId == contentId else {
+                return nil
+            }
+            return artwork.tilePosterSlot
+        }
+        guard let stateId = controller.state?.contentId,
+              !stateId.isEmpty,
+              artwork.artworkContentId == stateId else {
+            return nil
+        }
+        return artwork.tilePosterSlot
     }
 
     var body: some View {
@@ -31,8 +63,14 @@ struct WeFlixControlMiniBar: View {
                     Group {
                         if controller.isReconnecting {
                             Text(.castReconnecting)
+                        } else if let pending = controller.pendingLaunch {
+                            if let title = pending.title, !title.isEmpty {
+                                Text(verbatim: title)
+                            } else {
+                                Text(.commonLoading)
+                            }
                         } else if isPlayingTitle, let title = controller.state?.title, !title.isEmpty {
-                            Text(title)
+                            Text(verbatim: title)
                         } else if isInline {
                             // The one-line slot has no second line to name the TV.
                             Text(.castRemoteConnectedTo(targetName))
@@ -43,11 +81,9 @@ struct WeFlixControlMiniBar: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     if !isInline {
-                        (isPlayingTitle
-                         ? Text(.castPlayingOn(targetName))
-                         : Text(.castMiniBarToTv(targetName)))
+                        miniBarSubtitle
                             .font(.caption)
-                            .foregroundStyle(Color.weFlixSecondaryText)
+                            .foregroundStyle(isStartingOrSwitching ? Color.weFlixPrimary : Color.weFlixSecondaryText)
                             .lineLimit(1)
                     }
                 }
@@ -64,6 +100,14 @@ struct WeFlixControlMiniBar: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(.remoteMiniBarStopReconnecting))
+                } else if isStartingOrSwitching {
+                    WeFlixControlLoadingRing(
+                        diameter: 20,
+                        lineWidth: 2.5,
+                        color: Color.weFlixPrimary,
+                        trackColor: Color.weFlixPrimary.opacity(0.22)
+                    )
+                    .frame(width: 32, height: 32)
                 } else if isPlayingTitle {
                     Button {
                         controller.togglePlayPauseOptimistic()
@@ -93,8 +137,35 @@ struct WeFlixControlMiniBar: View {
         .buttonStyle(.plain)
         .padding(.horizontal, style == .card ? 12 : 0)
         .transition(.move(edge: .bottom).combined(with: .opacity))
-        .task(id: controller.state?.contentId) {
-            await artwork.resolve(contentId: controller.state?.contentId)
+        .task(id: displayedContentId) {
+            await artwork.resolve(contentId: displayedContentId)
+        }
+    }
+
+    @ViewBuilder
+    private var miniBarSubtitle: some View {
+        if isStartingOrSwitching {
+            if controller.pendingLaunch?.phase == .connecting {
+                Text(.castRemoteConnectingTo(targetName))
+            } else {
+                let status: LocalizedStringResource = {
+                    if let pending = controller.pendingLaunch {
+                        if pending.isSwitching { return .playerHudQualitySwitching }
+                        if pending.hasSeenTargetLoading { return .commonLoading }
+                        return .downloadsActiveRowStarting
+                    }
+                    return .commonLoading
+                }()
+                HStack(spacing: 4) {
+                    Text(status)
+                    Text(verbatim: "·")
+                    Text(verbatim: targetName)
+                }
+            }
+        } else if isPlayingTitle {
+            Text(.castPlayingOn(targetName))
+        } else {
+            Text(.castMiniBarToTv(targetName))
         }
     }
 
@@ -110,8 +181,9 @@ struct WeFlixControlMiniBar: View {
     @ViewBuilder
     private var thumb: some View {
         let shape = RoundedRectangle(cornerRadius: style == .accessory ? 4 : 6, style: .continuous)
-        if let url = artwork.tilePosterURL, !url.isEmpty {
-            AsyncImageView(url: url, contentMode: .fill)
+        if let slot = displayedTilePosterSlot, !slot.url.isEmpty {
+            AsyncImageView(url: slot.url, contentMode: .fill)
+                .episodeSpoilerBlur(slot.hidesSpoiler(with: spoilers.settings))
                 .frame(width: thumbSize.width, height: thumbSize.height)
                 .clipShape(shape)
         } else {

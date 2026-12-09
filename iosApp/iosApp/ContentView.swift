@@ -8,7 +8,12 @@ import AppKit
 struct ContentView: View {
     @State private var router = AppRouter()
     @State private var serverRegistry = ServerRegistry.shared
+    #if os(iOS)
+    /// The app's one audiobook player, shared with CarPlay.
+    @State private var audioStore = AudioPlaybackStore.shared
+    #else
     @State private var audioStore = AudioPlaybackStore()
+    #endif
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var deepLinkCoordinator = WeFlixDeepLinkCoordinator.shared
     @State private var isApplyingProfileReturnPolicy = false
@@ -32,7 +37,7 @@ struct ContentView: View {
     /// only one deferred intent: a newer external URL supersedes an older one.
     @State private var pendingDeepLink: URL?
     #if os(iOS)
-    /// A TV sign-in link being approved (`weflix://device?…`).
+    /// A TV sign-in link being approved (`silo://device?…`).
     @State private var deviceApprovalLink: DeviceApprovalLink?
     #endif
     /// Monotonically identifies the newest accepted external navigation
@@ -522,7 +527,13 @@ struct ContentView: View {
                 LocalRouteController.shared.sceneDidBecomeActive()
                 BandwidthProbeScheduler.shared.setForeground(true)
             case .background:
+                #if os(iOS)
+                if !SessionBootstrap.shared.isCarPlayConnected {
+                    LocalRouteController.shared.sceneDidEnterBackground()
+                }
+                #else
                 LocalRouteController.shared.sceneDidEnterBackground()
+                #endif
                 BandwidthProbeScheduler.shared.setForeground(false)
             default: break
             }
@@ -548,6 +559,9 @@ struct ContentView: View {
                 ExitSentinel.shared.appDidEnterForeground()
             case .background:
                 ExitSentinel.shared.appDidEnterBackground()
+                // Back on the switch picker reopens a profile without its PIN
+                // only while the person is still at the TV.
+                router.forgetProfileSwitchReturn()
             default:
                 break
             }
@@ -684,12 +698,17 @@ struct ContentView: View {
         if let auth { await PlanSummaryJournal.shared.replay(as: auth) }
     }
 
-    /// Background audio and PiP are still active use of the selected profile,
-    /// so their running time does not count toward a profile-selection timeout.
+    /// Background audio, PiP, and an authenticated, non-expired CarPlay
+    /// session are still active use of the selected profile, so their running
+    /// time does not count toward a profile-selection timeout.
     private var keepsProfileActiveInBackground: Bool {
         if audioStore.player.isPlaying { return true }
         #if os(iOS)
         if pictureInPicture.isEngaged { return true }
+        if SessionBootstrap.shared.isCarPlayAuthenticated,
+           !launchPreferences.requiresSelectionAfterBackground() {
+            return true
+        }
         #endif
         return false
     }
@@ -698,7 +717,9 @@ struct ContentView: View {
         guard router.authState == .authenticated,
               AuthService.shared.profileId != nil else { return }
         if keepsProfileActiveInBackground {
-            launchPreferences.clearBackgroundedAt()
+            if !launchPreferences.requiresSelectionAfterBackground(at: date) {
+                launchPreferences.clearBackgroundedAt()
+            }
         } else {
             launchPreferences.markBackgrounded(at: date)
         }
@@ -714,7 +735,7 @@ struct ContentView: View {
     }
 
     /// If background playback starts, stop the away clock. If it later stops
-    /// while WeFlix is still hidden, begin a fresh interval at that point.
+    /// while Silo is still hidden, begin a fresh interval at that point.
     private func updateProfileAwayStartForBackgroundPlayback() {
         guard scenePhase == .background else { return }
         markProfileAwayStartIfNeeded()
@@ -910,18 +931,18 @@ struct ContentView: View {
     }
     #endif
 
-    /// Resolves a `weflix://` URL (or its legacy `continuum://` alias) to a
+    /// Resolves a `silo://` URL (or its legacy `continuum://` alias) to a
     /// navigation action. Supported shapes:
-    /// - `weflix://item/{contentId}` — push the detail screen
-    /// - `weflix://play/{contentId}` — push the player (resume from
+    /// - `silo://item/{contentId}` — push the detail screen
+    /// - `silo://play/{contentId}` — push the player (resume from
     ///   last known position)
-    /// - `weflix://downloads` — select the Downloads tab (local
+    /// - `silo://downloads` — select the Downloads tab (local
     ///   download notifications)
-    /// - `weflix://watch-party?server=…&token=…` — join a Watch Party
+    /// - `silo://watch-party?server=…&token=…` — join a Watch Party
     ///   invitation (see `WatchPartyInvitation`)
-    /// - `weflix://search?q={term}` — open Search with `term` filled in
+    /// - `silo://search?q={term}` — open Search with `term` filled in
     ///   (Siri's in-app search; see `SiriSearchLink`)
-    /// - `weflix://cast?host=…&port=…&id=…` — connect the remote to the Roku
+    /// - `silo://cast?host=…&port=…&id=…` — connect the remote to the Roku
     ///   whose pairing code was scanned (iOS; see `WeFlixControlPairingLink`)
     ///
     /// If the auth state isn't ready yet, the link is queued in
@@ -1049,13 +1070,15 @@ struct ContentView: View {
                 pendingDeepLink = url
                 return
             }
-            // Downloads only exists while the profile can download, and it is a
-            // pushed page now: a stale notification must not open a page that
-            // cannot render. Popping first means the push lands one copy of
-            // Downloads on the tab root, never a second on top of an open one.
+            // The tab only exists while downloads are enabled — a stale
+            // download notification tapped after a profile/capability
+            // change must not select a tab that never renders.
             guard DownloadManager.shared.downloadsEnabled else { return }
+            // Select the tab rather than pushing the route — a push stacks
+            // a duplicate Downloads screen when that tab is already showing,
+            // and hides the tab context from anywhere else.
             router.popToRoot()
-            router.navigate(to: .downloads)
+            router.switchTab(to: .downloads)
             return
         }
 
@@ -1183,17 +1206,15 @@ struct ContentView: View {
     /// validation is cancelled and the local route stands, which keeps an
     /// offline launch from waiting on the network.
     private func checkInitialState() async {
-        // A build that ships a server address skips the address prompt: with
-        // nothing saved yet, that server becomes active before resolution, so a
-        // first launch lands on sign-in instead of server setup.
-        let needsDefaultServerSetup = await connectDefaultServerIfNeeded()
+        #if os(iOS)
+        // Shared with CarPlay, which may have restored the session already.
+        let local = await SessionBootstrap.shared.localResolution()
+        #else
         await AccountSessions.removeServersWithoutAccounts()
         let local = await RestoredSessionAuthResolver.resolveLocal()
+        #endif
         guard !Task.isCancelled, router.authState == .loading else { return }
         commitInitialState(local.state)
-        if needsDefaultServerSetup {
-            router.navigate(to: .serverNeedsSetup)
-        }
 
         guard let expectedAccount = local.restoredAccount else { return }
         let validation = await AuthService.shared.validateRestoredSession(
@@ -1220,24 +1241,6 @@ struct ContentView: View {
         #endif
         StartupContentPrefetcher.prefetchForInitialRoute(state)
         router.commitLaunchRoute(state)
-    }
-
-    /// Makes `DefaultServer` active when this is a first launch with nothing
-    /// saved, so the stored-session resolution that follows finds a server and
-    /// asks for sign-in rather than for an address.
-    ///
-    /// Returns whether that server still needs its own first-run setup. Every
-    /// outcome that did not get that far — an unreachable address, a server too
-    /// old to answer, a build with no `DefaultServer.host` — returns `false`
-    /// and leaves the setup screen as the way in, with the address already
-    /// filled in.
-    private func connectDefaultServerIfNeeded() async -> Bool {
-        guard !DefaultServer.host.isEmpty, ServerRegistry.shared.entries.isEmpty else { return false }
-        do {
-            return try await AuthService.shared.checkServer(url: DefaultServer.url).needsSetup
-        } catch {
-            return false
-        }
     }
 
     /// Saved servers' push registrations still need renewing while no
@@ -1430,12 +1433,12 @@ struct ContentView: View {
     #endif
 
     /// Debug: sign in from launch arguments, with the password accepted from
-    /// `WEFLIX_DEBUG_PASSWORD` so physical-device runs do not expose it in the
+    /// `SILO_DEBUG_PASSWORD` so physical-device runs do not expose it in the
     /// process arguments. Simulator fixtures may still pass `-debugPassword`.
     /// Selects the primary (or only) PIN-less profile.
     private func maybeDebugAutoLogin() async {
         let password = debugLaunchArgValue("-debugPassword")
-            ?? ProcessInfo.processInfo.environment["WEFLIX_DEBUG_PASSWORD"]
+            ?? ProcessInfo.processInfo.environment["SILO_DEBUG_PASSWORD"]
         guard router.authState != .authenticated,
               let server = debugLaunchArgValue("-debugServer"),
               let username = debugLaunchArgValue("-debugUsername"),
@@ -2325,9 +2328,6 @@ private struct MacRootPageTopInset: ViewModifier {
 
 enum MainTabDestinationID: Hashable {
     case app(AppTab)
-    /// A media-type root the primary menu authored (`Movies`, `Series`,
-    /// audiobooks): the libraries of that type, with the media-type selector.
-    case libraryCategory(PrimaryMenuBuiltin)
     /// A Mac sidebar library row.
     case library(Int)
 }
@@ -2355,17 +2355,6 @@ struct MainTabDestination: Identifiable, Equatable {
             selectedIcon: selectedIcon
         )
     }
-
-    /// A media-type root from the primary menu. It carries the bundled
-    /// artwork for its type, so the bar reads Movies and Series apart.
-    static func libraryCategory(_ category: PrimaryMenuBuiltin) -> MainTabDestination {
-        .init(
-            id: .libraryCategory(category),
-            title: category.title,
-            icon: category.navigationIcon,
-            selectedIcon: category.navigationIcon
-        )
-    }
 }
 
 /// The iPhone, iPad and Mac roots, in a fixed order that matches the Android
@@ -2390,12 +2379,8 @@ func resolvedRequestedMainTabDestination(
     if requestedTab == .libraries,
        !visibleDestinations.contains(where: { $0.id == .app(.libraries) }),
        let libraryRoot = visibleDestinations.first(where: {
-           switch $0.id {
-           case .libraryCategory, .library:
-               return true
-           case .app:
-               return false
-           }
+           if case .library = $0.id { return true }
+           return false
        }) {
         return libraryRoot.id
     }
@@ -2493,7 +2478,6 @@ struct MainTabView: View {
     /// Links each card's artwork to the detail it opens.
     @Namespace private var detailZoomNamespace
     #endif
-    @State private var uiCustomization = UICustomizationPreferences.shared
     /// The local audiobook opt-in; it hides audiobook libraries.
     @State private var navPrefs = AppNavPreferences.shared
     @State private var serverRegistry = ServerRegistry.shared
@@ -2621,24 +2605,21 @@ struct MainTabView: View {
         }
         .task { openRequestedSearch() }
         #endif
-        .onChange(of: uiCustomization.primaryMenu) { _, _ in
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
-                visibleDestinations: visibleDestinations
-            )
-        }
         .onChange(of: navPrefs.showAudiobooks) { _, _ in
             selectedDestinationID = resolvedVisibleMainTabDestination(
                 selectedDestinationID,
                 visibleDestinations: visibleDestinations
             )
         }
-        #if os(macOS)
         .onChange(of: RequestsFeatureStore.shared.isEnabled) { _, _ in
             selectedDestinationID = resolvedVisibleMainTabDestination(
                 selectedDestinationID,
                 visibleDestinations: visibleDestinations
             )
+        }
+        #if os(iOS)
+        .onChange(of: prefersSidebarLayout) { _, usesSidebar in
+            reconcileDestinationForShellChange(usesSidebar: usesSidebar)
         }
         #endif
         .onChange(of: librarySnapshot) { _, _ in
@@ -2650,6 +2631,11 @@ struct MainTabView: View {
                     .libraries,
                     visibleDestinations: visibleDestinations
                 )
+                return
+            }
+            #elseif os(iOS)
+            if isOpenDuo, selectedDestinationID == .app(.libraries) {
+                selectedDestinationID = resolvedOpenDuoLibraryDestination()
                 return
             }
             #endif
@@ -2734,7 +2720,9 @@ struct MainTabView: View {
         Self.prefersSidebarLayout(
             isPad: isPad,
             isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
-            windowFillsScreen: windowFillsScreen
+            windowFillsScreen: windowFillsScreen,
+            horizontalSizeClass: hSize,
+            verticalSizeClass: vSize
         )
         #else
         false
@@ -2746,23 +2734,34 @@ struct MainTabView: View {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
+    /// True when an iPhone-idiom device (Open iPhone Duo) is presenting the
+    /// sidebar shell rather than an iPad or iOS-app-on-Mac.
+    private var isOpenDuo: Bool {
+        !isPad && !ProcessInfo.processInfo.isiOSAppOnMac && prefersSidebarLayout
+    }
+
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
     #endif
 
     /// Macs always use the sidebar. iPad uses it only while the app fills the
     /// screen; Split View, Slide Over, and smaller windows get the iPhone tab
-    /// bar. iPhone always uses tabs: Plus/Max models report a regular
-    /// horizontal size class while the player is rotated to landscape, and
-    /// swapping the tab tree underneath the player re-raised the Search
-    /// keyboard over the video.
+    /// bar. Open iPhone Duo (`regular x regular` in both landscape 951x669 and
+    /// portrait 669x951) uses the collapsible left sidebar. Standard Plus/Max
+    /// iPhones rotated to landscape report `regular x compact` and keep tabs
+    /// so rotating the video player never rebuilds the tab tree underneath.
     static func prefersSidebarLayout(
         isPad: Bool,
         isiOSAppOnMac: Bool,
-        windowFillsScreen: Bool
+        windowFillsScreen: Bool,
+        horizontalSizeClass: UserInterfaceSizeClass? = nil,
+        verticalSizeClass: UserInterfaceSizeClass? = nil
     ) -> Bool {
         if isiOSAppOnMac { return true }
-        return isPad && windowFillsScreen
+        if isPad { return windowFillsScreen }
+        return windowFillsScreen
+            && horizontalSizeClass == .regular
+            && verticalSizeClass == .regular
     }
 
     /// Visible tabs, plus a Downloads tab when the server advertises the
@@ -2772,15 +2771,18 @@ struct MainTabView: View {
     private var visibleDestinations: [MainTabDestination] {
         #if os(macOS)
         macSidebarSectionList.flatMap(\.items)
+        #elseif os(iOS)
+        isOpenDuo
+            ? openDuoSidebarSectionList.flatMap(\.items)
+            : projectedDestinations
         #else
         projectedDestinations
         #endif
     }
 
-    #if os(macOS)
-    /// The Mac sidebar's groups. Every library the profile can open gets its
-    /// own row.
-    private var macSidebarSectionList: [MacSidebarSection] {
+    #if os(macOS) || os(iOS)
+    /// Grouped sidebar destinations (direct library rows + core destinations).
+    private var openDuoSidebarSectionList: [MacSidebarSection] {
         macSidebarSections(
             destinations: projectedDestinations,
             libraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority),
@@ -2790,33 +2792,48 @@ struct MainTabView: View {
     }
     #endif
 
-    /// The roots every shell shows: the profile's primary menu, projected for
-    /// this platform, plus the capability-driven rows the menu does not carry.
-    private var projectedDestinations: [MainTabDestination] {
-        var destinations = projectedMainTabDestinations(
-            primaryMenu: uiCustomization.primaryMenu,
-            availableLibraries: librarySnapshot.availableLibraries(
-                for: currentLibraryAuthority
-            ),
-            showAudiobooks: navPrefs.showAudiobooks
+    #if os(macOS)
+    /// The Mac sidebar's groups. Every library the profile can open gets its
+    /// own row.
+    private var macSidebarSectionList: [MacSidebarSection] {
+        openDuoSidebarSectionList
+    }
+    #endif
+
+    #if os(iOS)
+    /// Bridges library selection cleanly when folding/unfolding iPhone Duo
+    /// between the direct-library sidebar and the consolidated Libraries tab.
+    private func reconcileDestinationForShellChange(usesSidebar: Bool) {
+        if usesSidebar && isOpenDuo {
+            if selectedDestinationID == .app(.libraries) {
+                selectedDestinationID = resolvedOpenDuoLibraryDestination()
+                return
+            }
+        } else if !usesSidebar, case .library(let libraryId) = selectedDestinationID {
+            if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
+                UserDefaults.standard.set(libraryId, forKey: key)
+            }
+            selectedDestinationID = .app(.libraries)
+            return
+        }
+        selectedDestinationID = resolvedVisibleMainTabDestination(
+            selectedDestinationID,
+            visibleDestinations: visibleDestinations
         )
-        #if os(iOS)
-        // The phone's tab bar trades Downloads for Requests. Downloads opens as
-        // a pushed page from the profile menu instead (`Route.downloads`), which
-        // is also where the `weflix://downloads` deep link goes.
-        if RequestsFeatureStore.shared.isEnabled,
-           !destinations.contains(where: { $0.id == .app(.requests) }) {
-            destinations.append(.app(.requests))
+    }
+
+    private func resolvedOpenDuoLibraryDestination() -> MainTabDestinationID {
+        let key = librarySelectionStorageKey(fixedLibraryId: nil)
+        let storedId = storedLibrarySelectionId(for: key)
+        if storedId > 0, visibleDestinations.contains(where: { $0.id == .library(storedId) }) {
+            return .library(storedId)
         }
-        #else
-        // Mac and TV keep Downloads where it is; the Mac sidebar adds its own
-        // Requests row.
-        if DownloadManager.shared.downloadsEnabled,
-           !destinations.contains(where: { $0.id == .app(.downloads) }) {
-            destinations.append(.app(.downloads))
-        }
-        #endif
-        return destinations
+        return resolvedRequestedMainTabDestination(.libraries, visibleDestinations: visibleDestinations)
+    }
+    #endif
+
+    private var projectedDestinations: [MainTabDestination] {
+        mainTabDestinations(downloadsEnabled: DownloadManager.shared.downloadsEnabled)
     }
 
     private var currentLibraryAuthority: MainTabLibraryAuthority? {
@@ -2848,7 +2865,7 @@ struct MainTabView: View {
     }
 
     private var sidebarTitle: String {
-        serverRegistry.activeServer?.displayName ?? "weflix"
+        serverRegistry.activeServer?.displayName ?? "Silo"
     }
 
     /// iPhone + iPad compact width: bottom tab bar, single navigation stack.
@@ -2856,25 +2873,18 @@ struct MainTabView: View {
         NavigationStack(path: $router.path) {
             TabView(selection: $selectedDestinationID) {
                 ForEach(visibleDestinations) { destination in
-                    // `.tabItem` rather than `Tab(_:systemImage:)`: that initialiser
-                    // takes an SF Symbol name only, and the media categories carry
-                    // bundled artwork. `menuIcon(_:)` draws either kind.
-                    destinationContent(for: destination)
-                        #if os(iOS)
-                        .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
-                        #endif
-                        .tabItem {
-                            Label {
-                                Text(destination.title)
-                            } icon: {
-                                menuIcon(
-                                    selectedDestinationID == destination.id
-                                        ? destination.selectedIcon
-                                        : destination.icon
-                                )
-                            }
-                        }
-                        .tag(destination.id)
+                    Tab(
+                        destination.title,
+                        systemImage: selectedDestinationID == destination.id
+                            ? destination.selectedIcon
+                            : destination.icon,
+                        value: destination.id
+                    ) {
+                        destinationContent(for: destination)
+                            #if os(iOS)
+                            .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
+                            #endif
+                    }
                 }
             }
             .navigationDestination(for: Route.self) { route in
@@ -2882,7 +2892,7 @@ struct MainTabView: View {
             }
             #if os(iOS)
             .environment(\.statusColumn, statusColumn)
-            .weFlixTabBarMinimizeOnScroll(isEnabled: !pageDockHost.pageIsTooShortToMinimize)
+            .weFlixTabBarMinimizeOnScroll(isEnabled: pageDockHost.tabBarMinimizesOnScroll)
             .modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil))
             // Outside the attachment, so the slot and every tab read it.
             .environment(pageDockHost)
@@ -2906,15 +2916,7 @@ struct MainTabView: View {
             StatusColumnBar(
                 layout: layout,
                 destinations: visibleDestinations,
-                selection: $selectedDestinationID,
-                topBarActions: TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenDownloads: { router.navigate(to: .downloads) },
-                    onSwitchProfile: { router.switchProfile() },
-                    onSignOut: { router.signOutAndReset() },
-                    axis: .vertical
-                )
+                selection: $selectedDestinationID
             )
             if layout.edge == .leading { Spacer(minLength: 0) }
         }
@@ -2924,35 +2926,53 @@ struct MainTabView: View {
 
     /// iPad regular width: the native sidebar overlays the detail pane without
     /// changing its original system material or row-selection appearance.
-    /// macOS keeps the standard side-by-side split-view layout.
-    ///
-    /// Home / Libraries / Recommendations hide the nav bar (so SwiftUI's
-    /// default sidebar toggle isn't visible on those screens). We inject a
-    /// toggle closure through `\.sidebarToggle` instead — each custom header
-    /// renders a `SidebarToggleButton` on its leading edge while the overlay is
-    /// closed. Video playback doesn't overlap the sidebar because the player is
-    /// presented via `fullScreenCover` on `router.presentedPlayer` rather than
-    /// pushed into the detail pane.
+    /// Open iPhone Duo: floating Liquid Glass left sidebar (collapsible
+    /// side-by-side in landscape, overlay drawer in portrait) with direct
+    /// library shortcuts, Search pill, Now Playing card, and Profile/Remote
+    /// footer. macOS keeps the standard side-by-side split-view layout.
     private var sidebarLayout: some View {
         Group {
             #if os(iOS)
-            iPadSidebarLayout
-                .environment(
-                    \.sidebarToggle,
-                    iPadColumnVisibility == .detailOnly ? SidebarToggleAction(perform: toggleSidebar) : nil
-                )
-                .environment(\.reservesSidebarToggleSpace, true)
+            if isOpenDuo {
+                OpenDuoSidebarShell(
+                    sections: openDuoSidebarSectionList,
+                    highlightedDestinationID: macSidebarHighlight(
+                        selected: selectedDestinationID,
+                        pushedRoutes: router.visiblePushedRoutes
+                    ),
+                    canRevealFromEdge: router.path.isEmpty,
+                    onSelect: selectSidebarDestination,
+                    onOpenSettings: { router.navigate(to: .settings) },
+                    onOpenRequests: { router.navigate(to: .requestsHub) },
+                    onSwitchProfile: { router.switchProfile() },
+                    onSignOut: { router.signOutAndReset() }
+                ) {
+                    sidebarDetailContent
+                }
+            } else {
+                iPadSidebarLayout
+                    .environment(
+                        \.sidebarToggle,
+                        iPadColumnVisibility == .detailOnly ? SidebarToggleAction(perform: toggleSidebar) : nil
+                    )
+                    .environment(\.reservesSidebarToggleSpace, true)
+                    .environment(\.isSidebarLayout, true)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        NowPlayingShelf(style: .card)
+                    }
+            }
             #elseif os(macOS)
             // The title bar's system toggle is the Mac's only sidebar
             // toggle, so pages are handed none of their own.
             macSidebarLayout
+                .environment(\.isSidebarLayout, true)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    NowPlayingShelf(style: .card)
+                }
             #else
             // tvOS has its own shell and never takes the sidebar layout.
             EmptyView()
             #endif
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            NowPlayingShelf(style: .card)
         }
     }
 
@@ -3047,17 +3067,12 @@ struct MainTabView: View {
         // strip sits beside the sidebar.
         .containerBackground(Color.weFlixPageCanvas, for: .window)
         .toolbarBackground(.hidden, for: .windowToolbar)
-        .onReceive(NotificationCenter.default.publisher(for: .weFlixOpenSettings)) { _ in
-            // Never push over the player: leaving it tears playback down.
-            // Settings already on the stack stays where it is.
-            guard !isPlayerOnScreen,
-                  !router.visiblePushedRoutes.contains(.settings) else { return }
-            router.navigate(to: .settings)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .weFlixOpenSearch)) { _ in
-            guard !isPlayerOnScreen else { return }
-            selectSidebarDestination(.app(.search))
-        }
+        .focusedSceneValue(\.macShellActions, macShellActions)
+        .background(MacBackNavigationMonitor(
+            isPlayerOnScreen: isPlayerOnScreen,
+            canGoBack: !router.path.isEmpty,
+            goBack: { router.goBack() }
+        ))
         .onChange(of: isPlayerOnScreen) { _, isPlaying in
             // The player gets the whole window; the sidebar comes back as it
             // was when playback ends.
@@ -3078,6 +3093,24 @@ struct MainTabView: View {
         case .player, .playerWithFile, .offlinePlayer: return true
         default: return false
         }
+    }
+
+    /// The menu bar's commands for this window.
+    private var macShellActions: MacShellActions {
+        MacShellActions(
+            canGoBack: !router.path.isEmpty,
+            isPlayerOnScreen: isPlayerOnScreen,
+            destinationGroups: macSidebarSectionList.map { section in
+                section.items.map { MacShellActions.Destination(id: $0.id, title: $0.title) }
+            },
+            goBack: { router.goBack() },
+            select: { selectSidebarDestination($0) },
+            openSettings: {
+                // Settings already on the stack stays where it is.
+                guard !router.visiblePushedRoutes.contains(.settings) else { return }
+                router.navigate(to: .settings)
+            }
+        )
     }
     #endif
 
@@ -3136,7 +3169,7 @@ struct MainTabView: View {
                 Label {
                     Text(destination.title)
                 } icon: {
-                    menuIcon(isSelected ? destination.selectedIcon : destination.icon)
+                    Image(systemName: isSelected ? destination.selectedIcon : destination.icon)
                         #if os(iOS)
                         // Row icons otherwise take the list's graphite tint,
                         // which is also the selected row's fill.
@@ -3206,12 +3239,6 @@ struct MainTabView: View {
         switch destination.id {
         case .app(let tab):
             tabContent(for: tab)
-        case .libraryCategory(let category):
-            LibrariesTabView(
-                category: category,
-                libraryAuthority: currentLibraryAuthority,
-                onLibrariesLoaded: acceptLoadedLibraries
-            )
         case .library(let libraryId):
             LibrariesTabView(
                 fixedLibraryId: libraryId,
@@ -3339,8 +3366,8 @@ struct MainTabView: View {
             HistoryView()
         case .collections:
             CollectionsView()
-        case .collectionDetail(let id):
-            CollectionDetailView(collectionId: id)
+        case .collectionDetail(let id, let title):
+            CollectionDetailView(collectionId: id, title: title)
         case .watchParty:
             #if os(iOS)
             WatchPartyHubView(session: .shared)
@@ -3349,8 +3376,6 @@ struct MainTabView: View {
             #endif
         case .requestsHub:
             RequestsHubView()
-        case .downloads:
-            DownloadsView()
         case .requestDetail(let mediaType, let tmdbId):
             RequestDetailView(mediaType: mediaType, tmdbId: tmdbId)
         case .myRequests:
@@ -3446,15 +3471,14 @@ private struct ItemDetailPresentationModifier: ViewModifier {
             }
     }
 
-    /// The open detail, routed to its presentation. An iPhone covers the
-    /// window, so the system's zoom transition owns the drag that closes
-    /// the detail; a sheet has its own pull-down, which competes with it.
-    /// Request details keep the sheet there: their one-column page would
-    /// stretch across the iPhone Duo's open display. iPad keeps the sheet,
-    /// which can fill its window.
+    /// The open detail, routed to its presentation. Catalog details cover the
+    /// full window on both iPhone and iPad, so the system's zoom transition
+    /// owns the drag that closes the detail and iPad portrait never leaves the
+    /// underlying poster grid peeking around a centered card. Request details
+    /// keep the sheet: their one-column page would stretch across wide displays.
     private func itemDetailBinding(coversWindow: Bool) -> Binding<AppRouter.ItemDetailPresentation?> {
         func belongsHere(_ presentation: AppRouter.ItemDetailPresentation) -> Bool {
-            (UIDevice.current.userInterfaceIdiom == .phone && presentation.request == nil) == coversWindow
+            (presentation.request == nil) == coversWindow
         }
         return Binding(
             get: { router.presentedItemDetail.flatMap { belongsHere($0) ? $0 : nil } },
@@ -3480,10 +3504,10 @@ private struct ItemDetailPresentationModifier: ViewModifier {
 #endif
 
 #if os(iOS)
-/// The catalog detail: a full-screen cover on iPhone, a sheet on iPad. It
-/// owns a small nested navigation stack for episode and Cast & Crew hops,
-/// while the tab/sidebar navigation underneath remains exactly where the
-/// user left it.
+/// The catalog detail: a full-screen cover on iPhone and iPad (Request
+/// details stay a sheet). It owns a small nested navigation stack for episode
+/// and Cast & Crew hops, while the tab/sidebar navigation underneath remains
+/// exactly where the user left it.
 private struct ItemDetailSheet: View {
     let presentation: AppRouter.ItemDetailPresentation
     @Bindable var router: AppRouter
@@ -3575,6 +3599,16 @@ private struct ItemDetailSheet: View {
             RequestDetailView(mediaType: mediaType, tmdbId: tmdbId)
         case .sectionCatalog(let target):
             SectionCatalogView(target: target)
+        case .libraryCollection(let libraryId, let collectionId, let title, let kind, let mediaScope):
+            LibraryCollectionDetailView(
+                libraryId: libraryId,
+                collectionId: collectionId,
+                title: title,
+                kind: kind,
+                mediaScope: mediaScope
+            )
+        case .collectionDetail(let id, let title):
+            CollectionDetailView(collectionId: id, title: title)
         default:
             EmptyView()
         }

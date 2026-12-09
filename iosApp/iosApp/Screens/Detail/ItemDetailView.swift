@@ -132,6 +132,10 @@ struct PhoneDetailTopChrome: View {
     /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
     /// top) with one distance from both, to sit them in a split page's sidebar.
     var cornerInset: CGFloat? = nil
+    /// On a split detail page (Open iPhone Duo landscape / wide iPad), keeps
+    /// Close and Remote paired inside the top of the leading glass sidebar
+    /// instead of stranding Remote across the backdrop on the far trailing edge.
+    var pairsTrailingInSplitSidebar: Bool = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -175,26 +179,53 @@ struct PhoneDetailTopChrome: View {
                 scrollState: scrollState
             )
 
-            HStack {
-                if let leadingSystemName, !usesStatusColumnNavigation {
-                    Button(action: onLeadingTap) {
-                        controlIcon(
-                            systemName: leadingSystemName,
-                            size: leadingSystemName == "chevron.backward" ? 17 : 16
-                        )
+            if pairsTrailingInSplitSidebar {
+                HStack(spacing: 0) {
+                    HStack {
+                        if let leadingSystemName {
+                            Button(action: onLeadingTap) {
+                                controlIcon(
+                                    systemName: leadingSystemName,
+                                    size: leadingSystemName == "chevron.backward" ? 17 : 16
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
+                        }
+
+                        Spacer(minLength: 12)
+
+                        trailingButton
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
-                }
+                    .padding(.horizontal, 10)
+                    .frame(width: PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: layoutWidth))
+                    .padding(.leading, PhoneDetailHeroLayout.splitSidebarMargin)
+                    .padding(.top, cornerInset ?? PhoneDetailHeroLayout.splitCloseButtonInset)
 
-                Spacer(minLength: 20)
-
-                if !isBesideStatusColumn {
-                    trailingButton
+                    Spacer(minLength: 0)
                 }
+            } else {
+                HStack {
+                    if let leadingSystemName, !usesStatusColumnNavigation {
+                        Button(action: onLeadingTap) {
+                            controlIcon(
+                                systemName: leadingSystemName,
+                                size: leadingSystemName == "chevron.backward" ? 17 : 16
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
+                    }
+
+                    Spacer(minLength: 20)
+
+                    if !isBesideStatusColumn {
+                        trailingButton
+                    }
+                }
+                .padding(.horizontal, cornerInset ?? 18)
+                .padding(.top, cornerInset ?? 9)
             }
-            .padding(.horizontal, cornerInset ?? 18)
-            .padding(.top, cornerInset ?? 9)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
@@ -217,15 +248,23 @@ struct PhoneDetailTopChrome: View {
         }
         // The page hides the navigation bar so its artwork reaches the top.
         // On the folded iPhone Duo the bar runs down the status column
-        // beside the artwork and carries Close or Back.
+        // beside the artwork and pairs Close/Back with Remote cleanly at the
+        // top of the column instead of stranding Remote at the bottom.
         .toolbar(usesStatusColumnNavigation ? .visible : .hidden, for: .navigationBar)
         .toolbar {
-            if usesStatusColumnNavigation, leadingSystemName == "xmark" {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onLeadingTap) {
-                        Image(systemName: "xmark")
+            if usesStatusColumnNavigation {
+                if leadingSystemName == "xmark" {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: onLeadingTap) {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
                     }
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
+                }
+                if trailingSystemName != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        statusColumnToolbarTrailingButton
+                    }
                 }
             }
         }
@@ -270,6 +309,25 @@ struct PhoneDetailTopChrome: View {
             .accessibilityLabel(Text(.detailRemoteControl))
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var statusColumnToolbarTrailingButton: some View {
+        if let trailingSystemName, let trailingEngagedMenu {
+            Menu {
+                trailingEngagedMenu
+            } label: {
+                Image(systemName: trailingSystemName)
+            }
+            .siloControlEngagedAccessibility(trailingEngagedMenu.controller)
+        } else if let trailingSystemName, let onTrailingTap {
+            Button(action: onTrailingTap) {
+                Image(systemName: trailingSystemName)
+            }
+            .accessibilityLabel(Text(.detailRemoteControl))
+        }
+    }
+    #endif
 
     /// `isActive` swaps the glass for a solid disc with a dark glyph, the
     /// same inverted look the top bar's Remote button takes while a TV is
@@ -491,7 +549,7 @@ private struct ItemDetailPhoneContent: View {
     ) -> Bool {
         guard viewModel.detail?.type == "series" else { return false }
         let episodes = viewModel.episodes
-        let episode = episodeContentId.flatMap { id in episodes.first { $0.contentId == id } }
+        let episode = episodeContentId.flatMap { episodes.row(for: $0) }
             ?? episodes.preferredResumeEpisode()
         guard let episode else { return false }
         let cached: WatchDetail? = ResponseCache.shared.get(
@@ -546,6 +604,8 @@ private struct ItemDetailPhoneContent: View {
     @State private var offlinePlayChoice: OfflinePlayChoice?
     @State private var unreachablePlayRequest: UnreachablePlayRequest?
     @State private var detailScrollState = PhoneDetailScrollState()
+    /// The movie or series rating control's open row, draft and Undo toast.
+    @State private var ratingController = PhoneRatingController()
     /// Whether a movie or series page lays out as a split; see `supportsScrollGlassChrome`.
     @State private var isSplitPage = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -560,6 +620,10 @@ private struct ItemDetailPhoneContent: View {
     /// The cast button's in-flight watch-state read. A second tap replaces it.
     @State private var controlResumeLookupTask: Task<Void, Never>?
     @State private var isShowingControlPicker = false
+    /// Set when the user picks a TV from the play picker so the remote sheet
+    /// opens immediately after the picker sheet finishes dismissing while
+    /// connect + handoff are already running in parallel.
+    @State private var shouldOpenRemoteAfterPickerDismiss = false
 
     private var seriesSelection: SeriesDetailContext? {
         guard viewModel.detail?.type == "series" else { return nil }
@@ -610,6 +674,13 @@ private struct ItemDetailPhoneContent: View {
         .weFlixNavigationTitleDisplayMode(.inline)
         .weFlixNavigationBarBackgroundHidden()
         .descriptionTranslation(viewModel)
+        .phoneRatingPage(ratingController, savedScore: RatingScore(server: viewModel.userRating)) { score in
+            Task { await viewModel.setRating(score) }
+        }
+        .onChange(of: viewModel.detail?.contentId) { _, _ in
+            // A draft belongs to the title it was started on.
+            ratingController.cancel()
+        }
         .themeMusic(
             viewModel.detail?.themes,
             seasonContentId: isSeriesPage ? viewModel.selectedSeason?.contentId : nil,
@@ -619,8 +690,8 @@ private struct ItemDetailPhoneContent: View {
                 || (isSeriesPage && viewModel.seasons.isEmpty
                     && viewModel.isLoadingSeriesHierarchy)
         )
-        .onChange(of: PlaybackConnection.shared.isMetered) { wasMetered, _ in
-            reconcileTracksAfterConnectionChange(wasMetered: wasMetered)
+        .onChange(of: PlaybackConnection.shared.tier) { previousTier, _ in
+            reconcileTracksAfterConnectionChange(previousTier: previousTier)
         }
         .task(id: contentId) {
             // Returning from the player restarts this task. Keep the episode
@@ -718,6 +789,10 @@ private struct ItemDetailPhoneContent: View {
             guard hasStartedDetailLoad, isPageVisible, let playback = takePlaybackReturn() else { return }
             Task { await applySeriesPlaybackReturn(playback) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in
+            guard hasStartedDetailLoad else { return }
+            viewModel.reloadItemCollections()
+        }
         .alert(
             Text(.detailOfflineChoiceTitle),
             isPresented: Binding(
@@ -795,13 +870,25 @@ private struct ItemDetailPhoneContent: View {
         } action: { column in
             statusColumn = column
         }
-        .overlay {
-            if let statusColumn {
-                statusColumnRemoteButton(statusColumn)
+        .sheet(item: $controlRequestBox, onDismiss: {
+            router.refitItemDetail()
+            if shouldOpenRemoteAfterPickerDismiss {
+                shouldOpenRemoteAfterPickerDismiss = false
+                if weFlixControl.errorMessage != nil {
+                    weFlixControl.isShowingRemoteControl = true
+                } else {
+                    weFlixControl.showRemoteControl()
+                }
             }
-        }
-        .sheet(item: $controlRequestBox, onDismiss: { router.refitItemDetail() }) { box in
-            WeFlixControlTargetPickerView(request: box.request, controller: weFlixControl)
+        }) { box in
+            WeFlixControlTargetPickerView(
+                request: box.request,
+                controller: weFlixControl,
+                onStartPlay: { target, request in
+                    shouldOpenRemoteAfterPickerDismiss = true
+                    weFlixControl.startPlay(on: target, request: request, presentRemote: false)
+                }
+            )
         }
         .sheet(isPresented: $isShowingControlPicker, onDismiss: { router.refitItemDetail() }) {
             WeFlixControlTargetPickerView(request: nil, controller: weFlixControl)
@@ -841,7 +928,8 @@ private struct ItemDetailPhoneContent: View {
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
             trailingEngagedMenu: engagedRemoteMenu,
-            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil
+            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
+            pairsTrailingInSplitSidebar: isSplitPage
         )
     }
 
@@ -874,43 +962,6 @@ private struct ItemDetailPhoneContent: View {
             return !isSplitPage
         }
         return detail.isAudiobook
-    }
-
-    /// The Remote button in the status column, at the bottom where the tab
-    /// pages keep their actions. The top of the column belongs to the system
-    /// and grows when the Dynamic Island shows an activity.
-    private func statusColumnRemoteButton(_ layout: StatusColumnLayout) -> some View {
-        Group {
-            if let engagedRemoteMenu {
-                Menu {
-                    engagedRemoteMenu
-                } label: {
-                    Image(systemName: "appletvremote.gen4.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .frame(width: WeFlixTheme.topBarIconHitSize, height: WeFlixTheme.topBarIconHitSize)
-                        .background(Circle().fill(Color.white))
-                        .contentShape(Circle())
-                }
-                .menuStyle(.borderlessButton)
-                .siloControlEngagedAccessibility(weFlixControl)
-            } else {
-                Button(action: handleRemoteControlTap) {
-                    Image(systemName: "appletvremote.gen4")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: WeFlixTheme.topBarIconHitSize, height: WeFlixTheme.topBarIconHitSize)
-                        .weFlixGlass(in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(.detailRemoteControl))
-            }
-        }
-        .statusColumnCentered(layout)
-        .padding(.bottom, StatusColumnBar.bottomMargin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout.edge == .leading ? .bottomLeading : .bottomTrailing)
-        .ignoresSafeArea(edges: [layout.edgeSet, .bottom])
     }
 
     /// With no TV engaged, movie and episode leaves cast the visible item,
@@ -968,6 +1019,16 @@ private struct ItemDetailPhoneContent: View {
     }
     #endif
 
+    /// The rating control for a loaded movie or series page.
+    private var ratingSlot: PhoneRatingSlot? {
+        guard viewModel.canRate else { return nil }
+        return PhoneRatingSlot(
+            score: RatingScore(server: viewModel.userRating),
+            isWatched: viewModel.isWatched,
+            controller: ratingController
+        )
+    }
+
     @ViewBuilder
     private func content(for detail: ItemDetail) -> some View {
         if detail.isAudiobook {
@@ -997,6 +1058,7 @@ private struct ItemDetailPhoneContent: View {
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,
+                itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
                 episodes: viewModel.episodes,
@@ -1082,6 +1144,8 @@ private struct ItemDetailPhoneContent: View {
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
                 onToggleWatchlist: { Task { await viewModel.toggleWatchlist() } },
                 onToggleWatched: { Task { await viewModel.toggleWatched() } },
+                isNotInterested: viewModel.isNotInterested,
+                onToggleNotInterested: { Task { await viewModel.toggleNotInterested() } },
                 onSetSeasonWatched: { season, played in
                     await viewModel.setSeasonWatched(season, played: played)
                 },
@@ -1108,6 +1172,7 @@ private struct ItemDetailPhoneContent: View {
                 scrollState: detailScrollState,
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
+                ratingSlot: ratingSlot,
                 belowOverview: { translationView(for: detail) }
             )
             .task(id: playbackEpisode(for: detail)?.contentId) {
@@ -1120,6 +1185,7 @@ private struct ItemDetailPhoneContent: View {
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,
                 boxSet: viewModel.boxSet,
+                itemCollections: viewModel.itemCollections,
                 selectedVersionFileId: preferredVersionFileId,
                 selectedEditionId: preferredEditionId,
                 selectedAudioTrackIndex: preferredAudioTrackIndex,
@@ -1181,6 +1247,8 @@ private struct ItemDetailPhoneContent: View {
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
                 onToggleWatchlist: { Task { await viewModel.toggleWatchlist() } },
                 onToggleWatched: { Task { await viewModel.toggleWatched() } },
+                isNotInterested: viewModel.isNotInterested,
+                onToggleNotInterested: { Task { await viewModel.toggleNotInterested() } },
                 onPersonTap: { openPerson($0) },
                 onNavigateToItem: { router.openRelatedTitle(contentId: $0) },
                 onPlayExtra: { id in playExtra(contentId: id) },
@@ -1191,6 +1259,7 @@ private struct ItemDetailPhoneContent: View {
                 scrollState: detailScrollState,
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
+                ratingSlot: ratingSlot,
                 belowOverview: { translationView(for: detail) }
             )
         }
@@ -1218,7 +1287,7 @@ private struct ItemDetailPhoneContent: View {
             shownWith: detail.userData,
             startsWith: watchState,
             resumePosition: resumePosition,
-            preferredQualityId: detailQuality(onMeteredNetwork: nil),
+            preferredQualityId: detailQuality(for: nil),
             startFromBeginning: startFromBeginning,
             audioTrackIndex: preferredAudioTrackIndex,
             subtitleTrackIndex: preferredSubtitleTrackIndex,
@@ -1246,7 +1315,7 @@ private struct ItemDetailPhoneContent: View {
             shownWith: nextUpWatchDetail.userData,
             startsWith: watchState,
             resumePosition: resumePosition,
-            preferredQualityId: detailQuality(onMeteredNetwork: nil),
+            preferredQualityId: detailQuality(for: nil),
             startFromBeginning: startFromBeginning,
             audioTrackIndex: preferredNextUpAudioTrackIndex,
             subtitleTrackIndex: preferredNextUpSubtitleTrackIndex,
@@ -1362,12 +1431,12 @@ private struct ItemDetailPhoneContent: View {
         }
     }
 
-    /// The connection moved between Wi-Fi and mobile data, which can change
-    /// Auto's file under the open page. Track picks made on the old file name
-    /// streams of that file, so they're dropped and reseeded as on a reload.
-    private func reconcileTracksAfterConnectionChange(wasMetered: Bool) {
+    /// The connection changed tier, which can change Auto's file under the
+    /// open page. Track picks made on the old file name streams of that file,
+    /// so they're dropped and reseeded as on a reload.
+    private func reconcileTracksAfterConnectionChange(previousTier: PlaybackNetworkTier) {
         if preferredVersionFileId == nil, let detail = viewModel.detail,
-           let before = effectiveVersion(for: detail, versionFileId: nil, onMeteredNetwork: wasMetered) {
+           let before = effectiveVersion(for: detail, versionFileId: nil, networkTier: previousTier) {
             // The connection never changes the cut: keep the one shown.
             if preferredEditionId == nil {
                 preferredEditionId = PlaybackEditions.edition(forFileId: before.fileId, in: detail.versions ?? [])?.id
@@ -1378,7 +1447,7 @@ private struct ItemDetailPhoneContent: View {
             }
         }
         if preferredNextUpFileId == nil, let nextUpWatchDetail,
-           let before = effectiveVersion(for: nextUpWatchDetail, versionFileId: nil, onMeteredNetwork: wasMetered) {
+           let before = effectiveVersion(for: nextUpWatchDetail, versionFileId: nil, networkTier: previousTier) {
             if preferredNextUpEditionId == nil {
                 preferredNextUpEditionId = PlaybackEditions.edition(forFileId: before.fileId, in: nextUpWatchDetail.versions)?.id
             }
@@ -1393,9 +1462,9 @@ private struct ItemDetailPhoneContent: View {
     }
 
     /// The quality Auto ranks with: the current connection's, or the one
-    /// for `onMeteredNetwork` when asking what it was before a change.
-    private func detailQuality(onMeteredNetwork: Bool?) -> String {
-        onMeteredNetwork.map { PlayerSettings.shared.preferredQuality(onMeteredNetwork: $0) }
+    /// for `networkTier` when asking what it was before a change.
+    private func detailQuality(for networkTier: PlaybackNetworkTier?) -> String {
+        networkTier.map { PlayerSettings.shared.preferredQuality(for: $0) }
             ?? PlayerSettings.shared.connectionPreferredQuality
     }
 
@@ -1403,14 +1472,14 @@ private struct ItemDetailPhoneContent: View {
     private func effectiveVersion(
         for detail: ItemDetail,
         versionFileId: Int?,
-        onMeteredNetwork: Bool? = nil
+        networkTier: PlaybackNetworkTier? = nil
     ) -> FileVersion? {
         DetailVersionSelection.displayVersion(
             versions: detail.versions ?? [],
             selectedFileId: versionFileId,
             lastFileId: detail.userData?.lastFileId,
             lastFileInProgress: detail.userData?.hasResumePoint ?? false,
-            preferredQualityId: detailQuality(onMeteredNetwork: onMeteredNetwork),
+            preferredQualityId: detailQuality(for: networkTier),
             editionId: preferredEditionId,
             lastEditionKey: detail.userData?.lastEditionKey,
             variants: detail.playbackVariants
@@ -1421,7 +1490,7 @@ private struct ItemDetailPhoneContent: View {
     private func effectiveVersion(
         for detail: WatchDetail?,
         versionFileId: Int?,
-        onMeteredNetwork: Bool? = nil
+        networkTier: PlaybackNetworkTier? = nil
     ) -> FileVersion? {
         guard let detail else { return nil }
         return DetailVersionSelection.displayVersion(
@@ -1429,7 +1498,7 @@ private struct ItemDetailPhoneContent: View {
             selectedFileId: versionFileId,
             lastFileId: detail.userData?.lastFileId,
             lastFileInProgress: detail.userData?.hasResumePoint ?? false,
-            preferredQualityId: detailQuality(onMeteredNetwork: onMeteredNetwork),
+            preferredQualityId: detailQuality(for: networkTier),
             editionId: preferredNextUpEditionId,
             lastEditionKey: detail.userData?.lastEditionKey,
             variants: detail.playbackVariants
@@ -1614,13 +1683,13 @@ private struct ItemDetailPhoneContent: View {
     }
 
     /// The Series page's active episode: the user's card selection, else the
-    /// in-progress episode, else the first unwatched one.
+    /// in-progress episode, else the first unwatched one. A route to an
+    /// episode a multi-episode video plays (E16 of E15–E16) selects that
+    /// video's row, since the season list has no row of its own for it.
     private func playbackEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         if detail.type == "series",
            let selectedSeriesEpisodeId,
-           let selected = viewModel.episodes.first(where: {
-               $0.contentId == selectedSeriesEpisodeId
-           }) {
+           let selected = viewModel.episodes.row(for: selectedSeriesEpisodeId) {
             return selected
         }
         return nextUpEpisode(for: detail)
@@ -1718,6 +1787,8 @@ private struct ItemDetailPhoneContent: View {
         startFromBeginning: Bool,
         resumePosition: Double?
     ) {
+        // Starting playback saves an open rating row, as Done does.
+        ratingController.commit()
         #if os(iOS)
         // An engaged TV takes the request through the router's interceptor
         // (see `AppRouter.presentPlayer`). Skipping the local-copy choice and

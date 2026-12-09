@@ -3,22 +3,10 @@ import Foundation
 enum WeFlixControlProtocol {
     static let version = 2
     static let supportedVersions = [1, 2]
-    static let serviceType = "_weflixcast._tcp"
+    static let serviceType = "_silocast._tcp"
     /// The Roku receiver's own advertisement. A separate type, because a
     /// Roku can't speak TLS and phones that only do aren't to list it.
-    static let rokuServiceType = "_weflixcast-roku._tcp"
-    /// Service types this client emitted before the rename, and what Android
-    /// TVs and Rokus built from the pre-rename client still advertise.
-    static let legacyServiceType = "_silocast._tcp"
-    static let legacyRokuServiceType = "_silocast-roku._tcp"
-    /// Every type a phone browses for, new first.
-    static let browsableServiceTypes = [serviceType, legacyServiceType, rokuServiceType, legacyRokuServiceType]
-
-    /// Whether a browsed service type is a Roku's, under either the current or
-    /// the pre-rename advertisement.
-    static func isRokuServiceType(_ serviceType: String) -> Bool {
-        serviceType == rokuServiceType || serviceType == legacyRokuServiceType
-    }
+    static let rokuServiceType = "_silocast-roku._tcp"
 
     static func negotiatedVersion(with peer: [Int]) -> Int? {
         supportedVersions.filter(peer.contains).max()
@@ -50,9 +38,13 @@ enum WeFlixControlFeature {
     /// The receiver can't change playback speed (Roku), so the controller
     /// hides its speed menu.
     static let noPlaybackSpeed = "no_playback_speed"
+    /// The controller sends `handoff_approved` as soon as the server accepts
+    /// its approval, so the receiver can collect the tokens immediately
+    /// instead of waiting out a `pending` poll interval.
+    static let handoffApproved = "handoff_approved"
 
-    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence]
-    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation]
+    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence, handoffApproved]
+    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation, handoffApproved]
 }
 
 /// Why a peer closed the session. Sent only to peers that list
@@ -72,7 +64,7 @@ enum WeFlixControlCloseReason {
     static let launchTimeout = "launch_timeout"
 }
 
-/// Values for `WeFlixControlHello.clientKind`. Absent means a WeFlix app.
+/// Values for `WeFlixControlHello.clientKind`. Absent means a Silo app.
 enum WeFlixControlClientKind {
     /// A home-automation or other third-party integration.
     static let integration = "integration"
@@ -197,6 +189,14 @@ struct WeFlixControlHandoffCancel: Codable, Equatable, Sendable {
     var nowPlaying: WeFlixControlNowPlayingSummary? = nil
 }
 
+/// Hint from the controller that it just finished approving `requestId` on
+/// the server. Sent only to receivers that list `WeFlixControlFeature.handoffApproved`,
+/// letting the receiver poll immediately instead of sleeping through a
+/// premature `pending` poll interval.
+struct WeFlixControlHandoffApproved: Codable, Equatable, Sendable {
+    let requestId: String
+}
+
 enum WeFlixControlHandoffCancelReason {
     /// A newer handoff from another controller replaced this one, or another
     /// controller's identity is now active.
@@ -284,7 +284,7 @@ struct WeFlixControlPlaybackState: Codable, Equatable, Sendable {
     let error: String?
     /// Absolute, signed poster URL for the playing title (the series poster
     /// for an episode), so an integration can fetch artwork without its own
-    /// WeFlix sign-in. The TV re-signs it before it expires. Omitted when
+    /// Silo sign-in. The TV re-signs it before it expires. Omitted when
     /// unknown; older peers ignore it.
     var posterUrl: String? = nil
     /// Synopsis of the playing title. Omitted when unknown.
@@ -435,6 +435,7 @@ enum WeFlixControlMessage: Equatable, Sendable {
     case handoffChallenge(WeFlixControlHandoffChallenge)
     case handoffReady(WeFlixControlHandoffReady)
     case handoffCancel(WeFlixControlHandoffCancel)
+    case handoffApproved(WeFlixControlHandoffApproved)
     case launch(WeFlixControlLaunchRequest)
     case control(WeFlixControlCommand)
     /// A well-formed `control` frame naming a command this build doesn't
@@ -465,7 +466,7 @@ extension WeFlixControlMessage: Codable {
     private enum CodingKeys: String, CodingKey {
         case type, v
         case hello, launch, control, state, error, close, presence
-        case handoffOffer, handoffChallenge, handoffReady, handoffCancel
+        case handoffOffer, handoffChallenge, handoffReady, handoffCancel, handoffApproved
     }
 
     private enum Kind: String, Codable {
@@ -474,6 +475,7 @@ extension WeFlixControlMessage: Codable {
         case handoffChallenge = "handoff_challenge"
         case handoffReady = "handoff_ready"
         case handoffCancel = "handoff_cancel"
+        case handoffApproved = "handoff_approved"
         case launch
         case control
         case state
@@ -503,6 +505,9 @@ extension WeFlixControlMessage: Codable {
         case .handoffCancel(let cancel):
             try c.encode(Kind.handoffCancel, forKey: .type)
             try c.encode(cancel, forKey: .handoffCancel)
+        case .handoffApproved(let approved):
+            try c.encode(Kind.handoffApproved, forKey: .type)
+            try c.encode(approved, forKey: .handoffApproved)
         case .launch(let launch):
             try c.encode(Kind.launch, forKey: .type)
             try c.encode(launch, forKey: .launch)
@@ -564,6 +569,8 @@ extension WeFlixControlMessage: Codable {
             self = .handoffReady(try c.decode(WeFlixControlHandoffReady.self, forKey: .handoffReady))
         case .handoffCancel:
             self = .handoffCancel(try c.decode(WeFlixControlHandoffCancel.self, forKey: .handoffCancel))
+        case .handoffApproved:
+            self = .handoffApproved(try c.decode(WeFlixControlHandoffApproved.self, forKey: .handoffApproved))
         case .launch:
             self = .launch(try c.decode(WeFlixControlLaunchRequest.self, forKey: .launch))
         case .control:

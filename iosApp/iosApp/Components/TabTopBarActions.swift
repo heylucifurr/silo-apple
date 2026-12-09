@@ -12,9 +12,9 @@ import SwiftUI
 struct TabTopBarActions: View {
     let onSearch: () -> Void
     let onOpenSettings: () -> Void
-    /// Opens Downloads. The menu row only renders when the profile can
-    /// download, so the closure is inert otherwise.
-    let onOpenDownloads: () -> Void
+    /// Opens the media-requests hub. The menu row only renders when the
+    /// server reports `requests_enabled`, so the closure is inert otherwise.
+    let onOpenRequests: () -> Void
     let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
     /// Vertical in the iPhone Duo's status column (`StatusColumnBar`).
@@ -29,7 +29,7 @@ struct TabTopBarActions: View {
     #if os(iOS)
     @Environment(WeFlixControlClient.self) private var weFlixControl
     @State private var isShowingControlPicker = false
-    @Environment(\.statusColumn) private var statusColumn
+    @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
     #endif
 
     var body: some View {
@@ -50,11 +50,13 @@ struct TabTopBarActions: View {
     }
 
     #if !os(macOS)
-    /// The header copy steps aside while the iPhone Duo's status column
-    /// shows the same actions.
+    /// The header copy steps aside while an expanded sidebar (such as Open
+    /// iPhone Duo landscape) already presents Search, Remote, and Profile.
+    /// On the folded iPhone Duo cover screen, actions stay in the top header
+    /// so the trailing status column holds only the destinations pill.
     private var showsActions: Bool {
         #if os(iOS)
-        axis == .vertical || statusColumn == nil
+        axis == .vertical || !hidesHeaderTopBarActions
         #else
         true
         #endif
@@ -79,7 +81,7 @@ struct TabTopBarActions: View {
             ProfileAvatarMenu(
                 profile: profileStore.profile,
                 onOpenSettings: onOpenSettings,
-                onOpenDownloads: onOpenDownloads,
+                onOpenRequests: onOpenRequests,
                 onSwitchProfile: onSwitchProfile,
                 onSignOut: onSignOut
             )
@@ -135,7 +137,10 @@ struct ProfileAvatarMenu: View {
     /// Mac sidebar. The top-bar cluster keeps the avatar alone.
     var showsName = false
     let onOpenSettings: () -> Void
-    let onOpenDownloads: () -> Void
+    let onOpenRequests: () -> Void
+    /// Optional override for opening Watch Party (e.g. dismissing an overlay
+    /// sidebar drawer before navigating). Defaults to `router.navigate(to: .watchParty)`.
+    var onOpenWatchParty: (() -> Void)? = nil
     let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
     private let directory = AccountDirectory.shared
@@ -147,10 +152,10 @@ struct ProfileAvatarMenu: View {
     @State private var pendingAction: (() -> Void)?
     #endif
 
-    /// Capability-gated: the Downloads row exists only when the profile can
-    /// download at all. Requests needs no row here — it is a tab.
-    private var downloadsEnabled: Bool {
-        DownloadManager.shared.downloadsEnabled
+    /// Capability-gated: the Requests row exists only when the server has
+    /// the feature enabled (older servers 404 the probe and read as off).
+    private var requestsEnabled: Bool {
+        RequestsFeatureStore.shared.isEnabled
     }
 
     private var showsWatchParty: Bool {
@@ -164,16 +169,22 @@ struct ProfileAvatarMenu: View {
     #if !os(iOS)
     @ViewBuilder
     private var featureActions: some View {
-        if downloadsEnabled {
+        if requestsEnabled {
             Button {
-                onOpenDownloads()
+                onOpenRequests()
             } label: {
-                Label(.tabDownloads, systemImage: AppTab.downloads.icon)
+                Label(.menuRequests, systemImage: "sparkles")
             }
         }
         #if os(tvOS)
         if showsWatchParty {
-            Button(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3") { router.navigate(to: .watchParty) }
+            Button(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3") {
+                if let onOpenWatchParty {
+                    onOpenWatchParty()
+                } else {
+                    router.navigate(to: .watchParty)
+                }
+            }
         }
         #endif
     }
@@ -266,7 +277,7 @@ struct ProfileAvatarMenu: View {
             avatarLabel
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $isPanelPresented, arrowEdge: .top) {
+        .popover(isPresented: $isPanelPresented, arrowEdge: showsName ? .bottom : .top) {
             ProfileMenuPanel(
                 profile: profile,
                 serverName: serverLine,
@@ -299,7 +310,7 @@ struct ProfileAvatarMenu: View {
         // the account actions, then Sign Out on its own. The header titles
         // whichever group comes first.
         Menu {
-            if downloadsEnabled || showsWatchParty {
+            if requestsEnabled || showsWatchParty {
                 titledSection { featureActions }
                 Section { accountActions }
             } else {
@@ -355,12 +366,12 @@ struct ProfileAvatarMenu: View {
     /// The panel's rows, in the same order and groups as the system menu.
     private var panelSections: [[ProfileMenuPanel.Row]] {
         var features: [ProfileMenuPanel.Row] = []
-        if downloadsEnabled {
+        if requestsEnabled {
             features.append(.init(
-                title: .tabDownloads,
-                systemImage: AppTab.downloads.icon,
+                title: .menuRequests,
+                systemImage: "sparkles",
                 pushesScreen: true,
-                action: onOpenDownloads
+                action: onOpenRequests
             ))
         }
         if showsWatchParty {
@@ -368,7 +379,13 @@ struct ProfileAvatarMenu: View {
                 title: WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen,
                 systemImage: "person.3",
                 pushesScreen: true
-            ) { router.navigate(to: .watchParty) })
+            ) {
+                if let onOpenWatchParty {
+                    onOpenWatchParty()
+                } else {
+                    router.navigate(to: .watchParty)
+                }
+            })
         }
         var account: [ProfileMenuPanel.Row] = [
             .init(title: .menuSettings, systemImage: "gearshape", pushesScreen: true, action: onOpenSettings),

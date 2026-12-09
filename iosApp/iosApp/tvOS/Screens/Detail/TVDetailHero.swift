@@ -44,7 +44,7 @@ struct TVDetailPageSurface<Content: View>: View {
         ZStack {
             Color.black
             sampledTints.base.opacity(0.42)
-            TVBackdropTintWash(tints: sampledTints, includesBase: false)
+            TVBackdropTintWash(tints: sampledTints)
             content()
         }
         .ignoresSafeArea()
@@ -95,6 +95,11 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// before the genre labels. The row stays on one line: entries that
     /// don't fit drop from the end.
     var ratings: [DisplayRating] = []
+    /// The viewer's own rating, shown after the external ratings and before
+    /// the genres. It is in every candidate row, so the genres and then the
+    /// external ratings give way before it does. On a series page it is the
+    /// series' rating even while the line shows an episode's facts.
+    var personalRating: TVHeroPersonalRating? = nil
     /// Optional credit line ("Starring …" / "Directed by …") under the synopsis.
     let starringText: String?
     /// Non-interactive playback readout shown directly below the credits. It
@@ -125,6 +130,10 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// This keeps the selector and season tabs from moving when summaries have
     /// different lengths.
     var synopsisReservedHeight: CGFloat = 0
+    /// A row drawn as the synopsis block's last line, in place of its third
+    /// line of text, so it moves nothing below it: a multi-episode video's
+    /// episode tabs.
+    var synopsisAccessory: AnyView? = nil
     /// Keeps the playback summary on one baseline whether the Show credit is
     /// present or the focused episode has no credit of its own.
     var creditReservedHeight: CGFloat = 0
@@ -158,13 +167,20 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
         }
     }
 
+    /// The hero lays out in an overlay on a slot of its fixed size, so the
+    /// page never measures it. Laid out in the page's stack, every focus move
+    /// in a rail below measured the facts row and synopsis again, which
+    /// stalled older Apple TVs on each Up and Down.
     private var heroComposition: some View {
-        ZStack(alignment: .topLeading) {
-            backdrop
-            content
-        }
-        .frame(height: heroHeight)
-        .frame(maxWidth: .infinity)
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    backdrop
+                    content
+                }
+            }
     }
 
     // MARK: - Backdrop
@@ -208,10 +224,23 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
             // with that greedy child and leave the section too narrow.
             // Still a full-width focus destination so lower rails can move
             // "up" into this cluster even from a far-right card.
-            actions()
-                .padding(.top, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .focusSection()
+            //
+            // The cluster hangs from an empty slot as an overlay, so its
+            // layout never feeds back into the hero's. A focused action
+            // widens with an animation on every Left and Right; laid out in
+            // the stack, each frame of it measured the title, facts row and
+            // synopsis again, which stalled older Apple TVs for about a
+            // quarter of a second per press. Nothing sits below the cluster,
+            // so the slot needs no height.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: 0)
+                .overlay(alignment: .topLeading) {
+                    actions()
+                        .padding(.top, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .focusSection()
+                }
         }
         .padding(.top, topInset)
         .padding(.horizontal, TVDetailLayout.horizontalInset)
@@ -325,13 +354,23 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     @ViewBuilder
     private var synopsisBlock: some View {
         if synopsisReservedHeight > 0 {
-            Group {
+            synopsisContent
+                .frame(height: synopsisReservedHeight, alignment: .topLeading)
+                .clipped()
+        } else {
+            synopsisContent
+        }
+    }
+
+    @ViewBuilder
+    private var synopsisContent: some View {
+        if let synopsisAccessory {
+            VStack(alignment: .leading, spacing: 8) {
                 if let overview, !overview.isEmpty {
-                    TVHeroSynopsis(overview: overview, status: synopsisStatus)
+                    TVHeroSynopsis(overview: overview, status: synopsisStatus, maxLines: 2)
                 }
+                synopsisAccessory
             }
-            .frame(height: synopsisReservedHeight, alignment: .topLeading)
-            .clipped()
         } else if let overview, !overview.isEmpty {
             TVHeroSynopsis(overview: overview, status: synopsisStatus)
         }
@@ -367,7 +406,8 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
 
     @ViewBuilder
     private var factsRow: some View {
-        if !factsLine.isEmpty || !ratings.isEmpty || !sourceTokens.isEmpty || !ratingChips.isEmpty {
+        if !factsLine.isEmpty || !ratings.isEmpty || personalRating != nil
+            || !sourceTokens.isEmpty || !ratingChips.isEmpty {
             HStack(spacing: 14) {
                 if hasLeadingFacts {
                     // The row never wraps. When the ratings don't all fit,
@@ -381,7 +421,9 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
                 }
 
                 ForEach(Array(sourceTokens.enumerated()), id: \.offset) { index, token in
-                    if !factsLine.isEmpty || !ratings.isEmpty || index > 0 { metadataDivider }
+                    if !factsLine.isEmpty || !ratings.isEmpty || personalRating != nil || index > 0 {
+                        metadataDivider
+                    }
                     Text(token)
                         .font(.system(size: 24, weight: .medium))
                         .foregroundColor(Color.white.opacity(0.90))
@@ -395,7 +437,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     }
 
     private var hasLeadingFacts: Bool {
-        !ratingChips.isEmpty || !factsLine.isEmpty || !ratings.isEmpty
+        !ratingChips.isEmpty || !factsLine.isEmpty || !ratings.isEmpty || personalRating != nil
     }
 
     /// Every rating first, then one fewer at a time. A single empty row
@@ -421,6 +463,11 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
                 if !factsLine.isEmpty || index > 0 { metadataDivider }
                 RatingEntryView(rating: rating, size: 24)
                     .foregroundColor(.white)
+            }
+
+            if let personalRating {
+                if !factsLine.isEmpty || !shown.isEmpty { metadataDivider }
+                TVHeroPersonalRatingEntry(rating: personalRating, size: 24)
             }
         }
     }
@@ -469,6 +516,55 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
             .font(.system(size: 23, weight: .regular))
             .foregroundColor(Color.white.opacity(0.70))
             .lineLimit(1)
+    }
+}
+
+// MARK: - Personal rating entry
+
+/// The viewer's rating on the hero's metadata line.
+struct TVHeroPersonalRating: Equatable {
+    /// 1 to 10.
+    let score: Int
+    let isSeries: Bool
+
+    /// Nil when unrated, so the line has no entry.
+    init?(score: Int?, isSeries: Bool) {
+        guard let score, score > 0 else { return nil }
+        self.score = score
+        self.isSeries = isSeries
+    }
+}
+
+/// "You ★ 4.5", or "Your series rating ★ 4.5", styled like an external
+/// score: the label dimmed, the value bold, the star in the rating accent.
+private struct TVHeroPersonalRatingEntry: View {
+    let rating: TVHeroPersonalRating
+    let size: CGFloat
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let score = RatingScore(rating.score)
+        let value = score.display(locale: locale)
+        HStack(alignment: .firstTextBaseline, spacing: (size * 0.35).rounded()) {
+            Text(rating.isSeries ? .detailRatingYourSeriesRating : .detailRatingYou)
+                .font(.system(size: (size * 0.87).rounded(), weight: .semibold))
+                .opacity(0.72)
+            HStack(alignment: .firstTextBaseline, spacing: (size * 0.25).rounded()) {
+                RatingStarView(fill: .full, size: (size * 0.8).rounded(), outline: .siloRatingStar)
+                    // Sit the star on the baseline, as tall as the digits.
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - size * 0.06 }
+                Text(value)
+                    .font(.system(size: size, weight: .bold).monospacedDigit())
+            }
+        }
+        .foregroundColor(.white)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(
+            rating.isSeries ? .detailRatingA11YYoursSeries(value) : .detailRatingA11YYours(value)
+        ))
     }
 }
 
@@ -660,6 +756,11 @@ enum TVHeroMetadata {
     /// "Season 3 · Episode 8" (or "Specials · Episode 5" / "Episode 5")
     /// for an episode `ItemDetail`.
     private static func episodeNumberLabel(from detail: ItemDetail, locale: Locale) -> String? {
+        // A date-labeled series (sports): the facts line shows the air date,
+        // which replaces the synthetic season and episode numbers.
+        if EpisodeLabel.isNamedByDate(labels: detail.episodeLabels, airDate: detail.airDate) {
+            return nil
+        }
         let seasonPart: String?
         if let season = detail.seasonNumber {
             seasonPart = AppLanguage.string(

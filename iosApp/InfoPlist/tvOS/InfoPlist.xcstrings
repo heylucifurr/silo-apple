@@ -1,144 +1,246 @@
 {
-  "sourceLanguage": "en",
-  "strings": {
-    "NSLocalNetworkUsageDescription": {
-      "comment": "tvOS permission prompt text the system shows when Silo first asks for this access. Keep it in step with iosApp/iosApp/tvOS-Info.plist.",
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يستخدم WeFlix شبكتك المحلية للعثور على خوادم WeFlix، ولإعداد WeFlix على Apple TV والتحكم فيه."
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSLocalNetworkUsageDescription" : {
+      "comment" : "tvOS permission prompt text the system shows when Silo first asks for this access. Keep it in step with iosApp/iosApp/tvOS-Info.plist.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم WeFlix شبكتك المحلية للعثور على خوادم WeFlix، ولإعداد WeFlix على Apple TV والتحكم فيه."
           }
         },
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix používá vaši místní síť k vyhledání serverů WeFlix a k nastavení a ovládání aplikace WeFlix na vašem Apple TV."
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix използва локалната ви мрежа, за да намира сървъри на WeFlix и да настройва и управлява WeFlix на вашия Apple TV."
           }
         },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix bruger dit lokale netværk til at finde WeFlix-servere og til at konfigurere og styre WeFlix på dit Apple TV."
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix utilitza la xarxa local per trobar servidors de WeFlix i per configurar i controlar WeFlix a l’Apple TV."
           }
         },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix verwendet dein lokales Netzwerk, um WeFlix-Server zu finden und um WeFlix auf deinem Apple TV einzurichten und zu steuern."
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix používá vaši místní síť k vyhledání serverů WeFlix a k nastavení a ovládání aplikace WeFlix na vašem Apple TV."
           }
         },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix uses your local network to find WeFlix servers, and to set up and control WeFlix on your Apple TV."
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix bruger dit lokale netværk til at finde WeFlix-servere og til at konfigurere og styre WeFlix på dit Apple TV."
           }
         },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix usa tu red local para encontrar servidores de WeFlix y para configurar y controlar WeFlix en tu Apple TV."
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix verwendet dein lokales Netzwerk, um WeFlix-Server zu finden und um WeFlix auf deinem Apple TV einzurichten und zu steuern."
           }
         },
-        "fi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix käyttää lähiverkkoasi WeFlix-palvelimien löytämiseen sekä WeFlixn määrittämiseen ja ohjaamiseen Apple TV:ssäsi."
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το WeFlix χρησιμοποιεί το τοπικό σας δίκτυο για να βρίσκει διακομιστές WeFlix και για να ρυθμίζει και να ελέγχει το WeFlix στο Apple TV σας."
           }
         },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix utilise votre réseau local pour trouver des serveurs WeFlix, et pour configurer et contrôler WeFlix sur votre Apple TV."
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix uses your local network to find WeFlix servers, and to set up and control WeFlix on your Apple TV."
           }
         },
-        "hr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix upotrebljava vašu lokalnu mrežu za pronalaženje poslužitelja WeFlix te za postavljanje i upravljanje aplikacijom WeFlix na vašem Apple TV-u."
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix usa tu red local para encontrar servidores de WeFlix y para configurar y controlar WeFlix en tu Apple TV."
           }
         },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix usa la tua rete locale per trovare i server WeFlix e per configurare e controllare WeFlix sulla tua Apple TV."
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix kasutab teie kohtvõrku, et leida WeFlix servereid ning seadistada ja juhtida WeFlixt teie Apple TV-s."
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlixはローカルネットワークを使用して、WeFlixサーバーを検出したり、Apple TV のWeFlixを設定・操作したりします。"
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix käyttää lähiverkkoasi WeFlix-palvelimien löytämiseen sekä WeFlixn määrittämiseen ja ohjaamiseen Apple TV:ssäsi."
           }
         },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix는 로컬 네트워크를 사용해 WeFlix 서버를 찾고, Apple TV에서 WeFlix를 설정하고 제어해요."
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix utilise votre réseau local pour trouver des serveurs WeFlix, et pour configurer et contrôler WeFlix sur votre Apple TV."
           }
         },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix bruker det lokale nettverket ditt til å finne WeFlix-servere og til å konfigurere og styre WeFlix på Apple TV-en din."
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הרשת המקומית שלך משמשת את WeFlix כדי למצוא שרתי WeFlix, וכדי להגדיר את WeFlix ב-Apple TV ולשלוט בו."
           }
         },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix gebruikt je lokale netwerk om WeFlix-servers te vinden, en om WeFlix op je Apple TV in te stellen en te bedienen."
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix सर्वर ढूँढने के लिए और आपके Apple TV पर WeFlix को सेट अप और कंट्रोल करने के लिए WeFlix आपके लोकल नेटवर्क का इस्तेमाल करता है।"
           }
         },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix używa sieci lokalnej do wyszukiwania serwerów WeFlix oraz do konfigurowania aplikacji WeFlix na urządzeniu Apple TV i sterowania nią."
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix upotrebljava vašu lokalnu mrežu za pronalaženje poslužitelja WeFlix te za postavljanje i upravljanje aplikacijom WeFlix na vašem Apple TV-u."
           }
         },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O WeFlix usa sua rede local para encontrar servidores WeFlix e para configurar e controlar o WeFlix na sua Apple TV."
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A WeFlix a helyi hálózatot használja a WeFlix szerverek megkereséséhez, valamint az Apple TV-n futó WeFlix beállításához és vezérléséhez."
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix использует локальную сеть, чтобы находить серверы WeFlix, а также настраивать WeFlix на вашем Apple TV и управлять им."
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix menggunakan jaringan lokal Anda untuk menemukan server WeFlix, serta untuk menyiapkan dan mengontrol WeFlix di Apple TV Anda."
           }
         },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix använder ditt lokala nätverk för att hitta WeFlix-servrar och för att konfigurera och styra WeFlix på din Apple TV."
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix usa la tua rete locale per trovare i server WeFlix e per configurare e controllare WeFlix sulla tua Apple TV."
           }
         },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix, WeFlix sunucularını bulmak ve Apple TV’nizde WeFlix’yu kurmak ve kontrol etmek için yerel ağınızı kullanır."
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlixはローカルネットワークを使用して、WeFlixサーバーを検出したり、Apple TV のWeFlixを設定・操作したりします。"
           }
         },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix використовує вашу локальну мережу, щоб знаходити сервери WeFlix, а також налаштовувати WeFlix на Apple TV і керувати ним."
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix는 로컬 네트워크를 사용해 WeFlix 서버를 찾고, Apple TV에서 WeFlix를 설정하고 제어해요."
           }
         },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix使用你的本地网络查找WeFlix服务器，以及在你的Apple TV上设置和控制WeFlix。"
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„WeFlix“ naudoja jūsų vietinį tinklą, kad rastų „WeFlix“ serverius, taip pat kad nustatytų ir valdytų „WeFlix“ jūsų „Apple TV“ įrenginyje."
           }
         },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WeFlix 會使用你的區域網路來尋找 WeFlix 伺服器，以及在你的 Apple TV 上設定和控制 WeFlix。"
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix izmanto jūsu lokālo tīklu, lai atrastu WeFlix serverus, kā arī lai iestatītu un vadītu WeFlix jūsu Apple TV ierīcē."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix menggunakan rangkaian setempat anda untuk mencari pelayan WeFlix, serta untuk menyediakan dan mengawal WeFlix pada Apple TV anda."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix bruker det lokale nettverket ditt til å finne WeFlix-servere og til å konfigurere og styre WeFlix på Apple TV-en din."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix gebruikt je lokale netwerk om WeFlix-servers te vinden, en om WeFlix op je Apple TV in te stellen en te bedienen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix używa sieci lokalnej do wyszukiwania serwerów WeFlix oraz do konfigurowania aplikacji WeFlix na urządzeniu Apple TV i sterowania nią."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O WeFlix usa sua rede local para encontrar servidores WeFlix e para configurar e controlar o WeFlix na sua Apple TV."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O WeFlix usa a sua rede local para encontrar servidores WeFlix e para configurar e controlar o WeFlix na sua Apple TV."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix folosește rețeaua locală pentru a găsi servere WeFlix și pentru a configura și controla WeFlix pe Apple TV."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix использует локальную сеть, чтобы находить серверы WeFlix, а также настраивать WeFlix на вашем Apple TV и управлять им."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix používa vašu lokálnu sieť na vyhľadávanie serverov WeFlix a na nastavenie a ovládanie aplikácie WeFlix na vašom Apple TV."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix uporablja vaše lokalno omrežje za iskanje strežnikov WeFlix ter za nastavitev in upravljanje aplikacije WeFlix v napravi Apple TV."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix använder ditt lokala nätverk för att hitta WeFlix-servrar och för att konfigurera och styra WeFlix på din Apple TV."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix ใช้เครือข่ายภายในเพื่อค้นหาเซิร์ฟเวอร์ WeFlix และเพื่อตั้งค่าและควบคุม WeFlix บน Apple TV"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix, WeFlix sunucularını bulmak ve Apple TV’nizde WeFlix’yu kurmak ve kontrol etmek için yerel ağınızı kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix використовує вашу локальну мережу, щоб знаходити сервери WeFlix, а також налаштовувати WeFlix на Apple TV і керувати ним."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix dùng mạng cục bộ của bạn để tìm máy chủ WeFlix, cũng như để thiết lập và điều khiển WeFlix trên Apple TV."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix使用你的本地网络查找WeFlix服务器，以及在你的Apple TV上设置和控制WeFlix。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WeFlix 會使用你的區域網路來尋找 WeFlix 伺服器，以及在你的 Apple TV 上設定和控制 WeFlix。"
           }
         }
       }
     }
   },
-  "version": "1.0"
+  "version" : "1.0"
 }

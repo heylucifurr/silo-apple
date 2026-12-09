@@ -12,6 +12,7 @@ import SwiftUI
 
 struct SubtitleAppearancePreview: View {
     let appearance: SubtitleAppearance
+    var brightnessPercent: Int = SubtitleBrightness.maxPercent
     var height: CGFloat = Self.defaultHeight
 
     static let sampleLine: LocalizedStringResource = .playerSubtitlesPreviewSample
@@ -21,7 +22,7 @@ struct SubtitleAppearancePreview: View {
     private static let fontScale: CGFloat = 0.5
     #elseif os(macOS)
     static let defaultHeight: CGFloat = 130
-    private static let fontScale: CGFloat = 0.3
+    private static let fontScale: CGFloat = 0.6
     #else
     static let defaultHeight: CGFloat = 118
     private static let fontScale: CGFloat = 0.45
@@ -36,6 +37,7 @@ struct SubtitleAppearancePreview: View {
             )
 
             sampleText
+                .subtitleBrightnessDimming(brightnessPercent)
                 .padding(.vertical, appearance.position == .lowerThird ? height * 0.22 : 12)
                 .padding(.horizontal, 16)
         }

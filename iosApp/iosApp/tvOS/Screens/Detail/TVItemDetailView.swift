@@ -189,6 +189,10 @@ struct TVItemDetailView: View {
             guard hasStartedDetailLoad, isPageVisible, let playback = takePlaybackReturn() else { return }
             Task { await applySeriesPlaybackReturn(playback) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in
+            guard hasStartedDetailLoad else { return }
+            viewModel.reloadItemCollections()
+        }
     }
 
     // Selection state lives on the cached view model so a pushed player route
@@ -317,6 +321,7 @@ struct TVItemDetailView: View {
                 inWatchlist: viewModel.inWatchlist,
                 isSeriesWatched: viewModel.isWatched,
                 isSeasonWatched: viewModel.selectedSeason?.userData?.played ?? false,
+                itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
                 episodes: viewModel.episodes,
@@ -343,17 +348,6 @@ struct TVItemDetailView: View {
                 nextUpSubtitleOverrideCleared: didClearNextUpSubtitleOverride,
                 trailerEntries: trailerEntries(for: detail),
                 onSelectTrailer: playTrailer,
-                supportsTrailerFetch: viewModel.supportsTrailerFetch && allowRemoteTrailers,
-                onFindTrailers: {
-                    // Without the YouTube app the rail hides remote cards, so
-                    // new remote videos must not be reported as a find.
-                    viewModel.startTrailerFetch(
-                        remoteVideosDisplayable: allowRemoteTrailers
-                    )
-                },
-                trailerFetchStatus: viewModel.trailerFetch.statusMessage,
-                isFetchingTrailers: viewModel.trailerFetch.isFetching,
-                onTrailerStatusShown: { viewModel.trailerFetch.acknowledge() },
                 onSelectSeason: { season in
                     activeSeriesEpisodeContentId = nil
                     await viewModel.selectSeason(season)
@@ -458,8 +452,9 @@ struct TVItemDetailView: View {
                 },
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
                 onToggleWatchlist: { Task { await viewModel.toggleWatchlist() } },
-                onToggleSeriesWatched: { Task { await viewModel.toggleWatched() } },
-                onToggleSeasonWatched: { Task { await viewModel.toggleSelectedSeasonWatched() } },
+                onToggleSeriesWatched: { await viewModel.toggleWatched() },
+                isNotInterested: viewModel.isNotInterested,
+                onToggleNotInterested: { Task { await viewModel.toggleNotInterested() } },
                 onPersonTap: { personId in
                     if !personId.isEmpty {
                         router.navigate(to: .personDetail(personId: personId))
@@ -470,8 +465,20 @@ struct TVItemDetailView: View {
                 },
                 synopsisStatus: viewModel.descriptionTranslationStatus,
                 isTranslatingEpisodes: viewModel.isTranslatingSeasonEpisodes,
-                onTranslateDescription: translateDescriptionAction
+                onTranslateDescription: translateDescriptionAction,
+                userRating: viewModel.userRating,
+                canRate: viewModel.canRate,
+                onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
+            // Each row's ID and its spanned episodes' IDs: a refresh can add
+            // spanned episodes to a row without changing the row's ID, while
+            // a watch-state refresh changes neither.
+            .onChange(of: seriesEpisodeFoldKey, initial: true) { _, _ in
+                selectFoldedEpisodeAnchor()
+            }
+            .onChange(of: activeSeriesEpisodeContentId) { _, _ in
+                selectFoldedEpisodeAnchor()
+            }
             .task(id: activeSeriesEpisodeContentId) {
                 guard let id = activeSeriesEpisodeContentId else { return }
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
@@ -493,6 +500,7 @@ struct TVItemDetailView: View {
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,
                 boxSet: viewModel.boxSet,
+                itemCollections: viewModel.itemCollections,
                 selectedVersionFileId: preferredVersionFileId,
                 selectedEditionId: preferredEditionId,
                 selectedAudioTrackIndex: preferredAudioTrackIndex,
@@ -500,17 +508,6 @@ struct TVItemDetailView: View {
                 subtitleOverrideCleared: didClearSubtitleOverride,
                 trailerEntries: trailerEntries(for: detail),
                 onSelectTrailer: playTrailer,
-                supportsTrailerFetch: viewModel.supportsTrailerFetch && allowRemoteTrailers,
-                onFindTrailers: {
-                    // Without the YouTube app the rail hides remote cards, so
-                    // new remote videos must not be reported as a find.
-                    viewModel.startTrailerFetch(
-                        remoteVideosDisplayable: allowRemoteTrailers
-                    )
-                },
-                trailerFetchStatus: viewModel.trailerFetch.statusMessage,
-                isFetchingTrailers: viewModel.trailerFetch.isFetching,
-                onTrailerStatusShown: { viewModel.trailerFetch.acknowledge() },
                 onPlay: { startFromBeginning in
                     // Version and track picks are read at the press, not
                     // after the watch-state read.
@@ -580,6 +577,8 @@ struct TVItemDetailView: View {
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
                 onToggleWatchlist: { Task { await viewModel.toggleWatchlist() } },
                 onToggleWatched: { Task { await viewModel.toggleWatched() } },
+                isNotInterested: viewModel.isNotInterested,
+                onToggleNotInterested: { Task { await viewModel.toggleNotInterested() } },
                 onPersonTap: { personId in
                     if !personId.isEmpty {
                         router.navigate(to: .personDetail(personId: personId))
@@ -589,7 +588,10 @@ struct TVItemDetailView: View {
                     router.openRelatedTitle(contentId: id)
                 },
                 synopsisStatus: viewModel.descriptionTranslationStatus,
-                onTranslateDescription: translateDescriptionAction
+                onTranslateDescription: translateDescriptionAction,
+                userRating: viewModel.userRating,
+                canRate: viewModel.canRate,
+                onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
         }
     }
@@ -958,12 +960,29 @@ struct TVItemDetailView: View {
         TrackSelectionPersistence.saveSubtitle(prefKey: prefKey, request: request)
     }
 
+    /// Which episodes each loaded row folds in, anchor first.
+    private var seriesEpisodeFoldKey: [[String]] {
+        viewModel.seriesEpisodeWindow.episodes.map { row in
+            [row.contentId] + (row.spannedEpisodes ?? []).map(\.contentId)
+        }
+    }
+
+    /// A route to an episode a multi-episode video plays (E16 of E15–E16)
+    /// lands on that video's card: the season list has none of its own.
+    private func selectFoldedEpisodeAnchor() {
+        let episodes = viewModel.seriesEpisodeWindow.episodes
+        guard let id = activeSeriesEpisodeContentId,
+              let anchor = episodes.row(for: id), anchor.contentId != id else { return }
+        activeSeriesEpisodeContentId = anchor.contentId
+        seriesEpisodeSelectionRequest &+= 1
+    }
+
     private func seriesNextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         guard detail.type == "series" else { return nil }
+        // A folded episode (E16 of E15–E16) resolves to its row before
+        // `selectFoldedEpisodeAnchor` rewrites the active ID.
         if let activeSeriesEpisodeContentId,
-           let active = viewModel.seriesEpisodeWindow.episodes.first(where: {
-               $0.contentId == activeSeriesEpisodeContentId
-           }) {
+           let active = viewModel.seriesEpisodeWindow.episodes.row(for: activeSeriesEpisodeContentId) {
             return active
         }
         return viewModel.episodes.preferredResumeEpisode()
@@ -1264,9 +1283,10 @@ struct TVItemDetailView: View {
             episodeNumber: item.episodeNumber,
             episodeCount: item.episodeCount,
             airDate: item.airDate,
+            episodeLabels: item.episodeLabels,
             isSpecials: item.isSpecials,
             userData: item.userData,
-            versions: watchDetail.versions,
+            versions: item.listedVersions(from: watchDetail.versions),
             playbackVariants: item.playbackVariants,
             subtitles: watchDetail.subtitles,
             intro: watchDetail.intro,

@@ -15,6 +15,16 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         XCTAssertEqual(playback("s1e2", completed: true).episodeToSelect(in: episodes), "s1e3")
     }
 
+    func testFoldedEpisodeReturnsToTheRowThatPlaysIt() throws {
+        // E2 plays the E1–E2 file, so the season list has no row of its own for it.
+        var anchor = try episode(1, 1)
+        anchor.episodeNumberEnd = 2
+        anchor.spannedEpisodes = [SpannedEpisode(contentId: "s1e2", episodeNumber: 2, title: nil, overview: nil)]
+        let episodes = try [anchor, episode(1, 3)]
+        XCTAssertEqual(playback("s1e2", completed: false).episodeToSelect(in: episodes), "s1e1")
+        XCTAssertEqual(playback("s1e2", completed: true).episodeToSelect(in: episodes), "s1e3")
+    }
+
     func testFinishedLastLoadedEpisodeNeedsAnotherPage() throws {
         let episodes = try (1...3).map { try episode(1, $0) }
         XCTAssertNil(playback("s1e3", completed: true).episodeToSelect(in: episodes))
@@ -58,6 +68,26 @@ final class SeriesPlaybackReturnTests: XCTestCase {
 
         let selected = await model.prepareSeriesPlaybackReturn(
             playback("s2e2", season: 2, completed: true),
+            fetchEpisodes: { _, season in try self.page(season, count: 2) }
+        )
+
+        XCTAssertEqual(selected, "s2e2")
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 2)
+    }
+
+    /// E3 plays the series' last file, E2–E3, so the list's last row is E2.
+    func testFinishedFoldedFinaleOfTheLastSeasonStaysOnItsRow() async throws {
+        let model = try seriesModel(showing: 2, seasons: [1, 2])
+        var finale = try episode(2, 2)
+        finale.episodeNumberEnd = 3
+        finale.spannedEpisodes = [SpannedEpisode(contentId: "s2e3", episodeNumber: 3, title: nil, overview: nil)]
+        let shown = try [episode(2, 1), finale]
+        model.episodesBySeason[2] = shown
+        model.episodes = shown
+        defer { clearCache() }
+
+        let selected = await model.prepareSeriesPlaybackReturn(
+            playback("s2e3", season: 2, completed: true),
             fetchEpisodes: { _, season in try self.page(season, count: 2) }
         )
 
@@ -225,46 +255,31 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         XCTAssertEqual(SeriesPlaybackReturnInbox.take(seriesContentId: seriesId)?.episodeContentId, "s1e2")
     }
 
-    func testClosingWhileAnOnDeckPickLoadsReturnsToItsOwnSeries() throws {
-        SeriesPlaybackReturnInbox.discardPending()
-        let model = PlayerViewModel()
-        model.loadAndPlay(contentId: "finale", startFromBeginning: false)
-        let pick = try JSONDecoder().decode(SectionItem.self, from: Data(
-            #"{"contentId":"b-s3e4","type":"episode","title":"Pick","seriesId":"series-b","seasonNumber":3,"episodeNumber":4}"#.utf8
-        ))
-        model.nextUpEpisode = PlayerNextUpEpisode(onDeckItem: PlayerOnDeckItem(item: pick))
-        model.showNextUpScreen = true
-        model.playNextEpisodeNow()
-        model.cleanup()
-
-        let returned = SeriesPlaybackReturnInbox.take(seriesContentId: "series-b")
-        XCTAssertEqual(returned?.episodeContentId, "b-s3e4")
-        XCTAssertEqual(returned?.seasonNumber, 3)
-    }
-
-    func testUpNextCountsDownOnlyForTheNextEpisodeNotAnOnDeckPick() throws {
-        let item = try JSONDecoder().decode(SectionItem.self, from: Data(
-            #"{"contentId":"half-watched-movie","type":"movie","title":"Elsewhere"}"#.utf8
-        ))
-        for fromOnDeck in [true, false] {
+    /// The server marks an episode watched once playback reaches its end
+    /// credits, even below 90%. Leaving there moves the page on; credits
+    /// placed outside the file's tail window don't count.
+    func testLeavingDuringTheEndCreditsFinishesTheEpisode() throws {
+        // A 2600 s episode: its tail window starts at 2150 s, and 2250 s is 86.5%.
+        let cases: [(credits: TimeRange?, stoppedAt: Double, completed: Bool)] = [
+            (TimeRange(start: 2_200, end: 2_590), 2_250, true),
+            (TimeRange(start: 2_200, end: 2_590), 2_190, false),
+            (TimeRange(start: 2_000, end: 2_590), 2_250, false),
+            (nil, 2_250, false),
+        ]
+        for (credits, stoppedAt, completed) in cases {
+            SeriesPlaybackReturnInbox.discardPending()
             let model = PlayerViewModel()
-            defer { model.cleanup() }
-            // PlayerSettings.shared keeps a cached value; turning it on here
-            // would queue a server write and a device override.
-            try XCTSkipUnless(model.settings.autoPlayNextEpisode, "needs auto-play on, its default")
-            model.duration = 2600
-            model.currentTime = 2550
-            var pick = PlayerNextUpEpisode(onDeckItem: PlayerOnDeckItem(item: item))
-            pick.isFromOnDeck = fromOnDeck
-            model.nextUpEpisode = pick
-            // The controls' Up Next button, 50 s from the end.
-            model.showNextUpNow()
-            XCTAssertTrue(model.showNextUpScreen)
-            if fromOnDeck {
-                XCTAssertNil(model.nextUpCountdownSeconds, "an On Deck pick waits for Play Now")
-            } else {
-                XCTAssertEqual(model.nextUpCountdownSeconds, 50, "the next episode counts down")
-            }
+            model.bindMarkerReconciliationForTesting(
+                sessionId: "session-1", detail: try watchDetail(), version: try fileVersion(fileId: 1, credits: nil)
+            )
+            model.adoptReplannedVersion(try fileVersion(fileId: 2, credits: credits))
+            model.duration = 2_600
+            model.currentTime = stoppedAt
+            model.cleanup()
+
+            let returned = SeriesPlaybackReturnInbox.take(seriesContentId: seriesId)
+            XCTAssertEqual(returned?.episodeContentId, "s1e1")
+            XCTAssertEqual(returned?.completed, completed, "credits \(String(describing: credits)), stopped at \(stoppedAt)")
         }
     }
 
@@ -304,6 +319,25 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         try JSONDecoder().decode(EpisodeListItem.self, from: Data(
             "{\"contentId\":\"s\(season)e\(number)\",\"seasonNumber\":\(season),\"episodeNumber\":\(number)}".utf8
         ))
+    }
+
+    private func fileVersion(fileId: Int, credits: TimeRange?) throws -> FileVersion {
+        var json: [String: Any] = ["file_id": fileId]
+        if let credits { json["credits"] = ["start": credits.start, "end": credits.end] }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(FileVersion.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func watchDetail() throws -> WatchDetail {
+        WatchDetail(
+            contentId: "s1e1", type: "episode", title: "Episode", year: nil, overview: nil,
+            versions: [try fileVersion(fileId: 1, credits: nil)], subtitles: nil,
+            intro: nil, credits: nil, userData: nil,
+            seriesId: seriesId, seriesTitle: nil, seasonNumber: 1, episodeNumber: 1,
+            effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+            effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
+        )
     }
 
     private func clearCache() {

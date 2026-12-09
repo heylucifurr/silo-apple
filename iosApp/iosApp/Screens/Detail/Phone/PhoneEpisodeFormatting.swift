@@ -17,15 +17,14 @@ enum PhoneEpisodeFormatting {
     static func accessibilityDescription(
         for episode: EpisodeListItem,
         isCurrent: Bool,
+        episodeLabels: String? = nil,
         locale: Locale = AppLanguage.formattingLocale
     ) -> String {
         episodeRailAccessibilityLabel(
-            seasonNumber: episode.seasonNumber,
-            episodeNumber: episode.episodeNumber,
-            title: episode.title,
-            metadata: EpisodeCardCaption.railMetadata(for: episode),
+            for: episode,
             isCurrent: isCurrent,
             isPlayed: episode.userData?.played == true,
+            episodeLabels: episodeLabels,
             locale: locale
         )
     }

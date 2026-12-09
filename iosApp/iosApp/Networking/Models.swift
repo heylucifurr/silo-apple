@@ -20,6 +20,12 @@ struct BrowseItem: Codable, Identifiable, Hashable {
     var positionSeconds: Double? = nil
     var durationSeconds: Double? = nil
     var progressUpdatedAt: String? = nil
+    /// The series' episode labels: "air_date" when its numbers are synthetic
+    /// (see `EpisodeLabel`). Absent from older servers: show the numbers.
+    var episodeLabels: String? = nil
+    /// An episode's air date, "2026-11-20". Section cards carry it when
+    /// `episodeLabels` is "air_date".
+    var airDate: String? = nil
     let year: Int?
     let genres: [String]?
     let contentRating: String?
@@ -85,6 +91,9 @@ struct MediaItemUserState: Codable, Hashable {
     let played: Bool
     let isFavorite: Bool
     let inWatchlist: Bool
+    /// The profile marked the movie or series Not interested. Nil when the
+    /// server predates the mark, which then can't be offered.
+    var notInterested: Bool? = nil
     /// Episodes the profile has watched, and available episodes it has not.
     /// The v2 catalog sends them only for a series or season the profile has
     /// not finished.
@@ -95,12 +104,14 @@ struct MediaItemUserState: Codable, Hashable {
         played: Bool = false,
         isFavorite: Bool = false,
         inWatchlist: Bool = false,
+        notInterested: Bool? = nil,
         watchedCount: Int? = nil,
         unplayedCount: Int? = nil
     ) {
         self.played = played
         self.isFavorite = isFavorite
         self.inWatchlist = inWatchlist
+        self.notInterested = notInterested
         self.watchedCount = watchedCount
         self.unplayedCount = unplayedCount
     }
@@ -171,6 +182,12 @@ struct SectionItem: Codable, Identifiable, Hashable {
     let positionSeconds: Double?
     let durationSeconds: Double?
     let progressUpdatedAt: String?
+    /// The series' episode labels: "air_date" when its numbers are synthetic
+    /// (see `EpisodeLabel`). Absent from older servers: show the numbers.
+    var episodeLabels: String? = nil
+    /// An episode's air date, "2026-11-20". Section cards carry it when
+    /// `episodeLabels` is "air_date".
+    var airDate: String? = nil
     var posterIsEpisodeStill: Bool? = nil
     var backdropIsEpisodeStill: Bool? = nil
     @ArtworkURL var posterUrl: String? = nil
@@ -245,6 +262,8 @@ struct SectionItem: Codable, Identifiable, Hashable {
         self.positionSeconds = positionSeconds ?? item.positionSeconds
         self.durationSeconds = durationSeconds ?? item.durationSeconds
         progressUpdatedAt = item.progressUpdatedAt
+        episodeLabels = item.episodeLabels
+        airDate = item.airDate
         posterIsEpisodeStill = item.posterIsEpisodeStill
         backdropIsEpisodeStill = item.backdropIsEpisodeStill
         posterUrl = item.posterUrl
@@ -380,6 +399,8 @@ extension BrowseItem {
             positionSeconds: item.positionSeconds,
             durationSeconds: item.durationSeconds,
             progressUpdatedAt: item.progressUpdatedAt,
+            episodeLabels: item.episodeLabels,
+            airDate: item.airDate,
             year: item.year,
             genres: item.genres,
             contentRating: item.contentRating,
@@ -485,7 +506,175 @@ extension BrowseItem: EpisodeParentArtwork {}
 extension ItemDetail: EpisodeParentArtwork {}
 extension APIv2CatalogRead.CatalogItemDetail: EpisodeParentArtwork {}
 
+/// One card of a row of collections (`section_type` `collection_posters`):
+/// a collection the viewer can see, which the card opens.
+struct SectionCollectionCard: Codable, Hashable, Identifiable {
+    /// Whose collection the card is, with what opening it needs.
+    enum Source: Hashable {
+        /// A server collection, opened in a library the viewer can open
+        /// that holds it.
+        case library(libraryId: Int)
+        /// A personal collection and the profile that made it.
+        case user(creatorProfileId: String?)
+    }
+
+    let id: String
+    let source: Source
+    let title: String
+    /// The assigned poster, else the viewer's collage of the collection's
+    /// titles. Nil when the collection has neither: the card shows the
+    /// collection placeholder.
+    @ArtworkURL var posterUrl: String?
+    let posterThumbhash: String?
+    /// A server collection's wide backdrop, at the size its page draws it,
+    /// for the hero while the card is focused. Nil when it has none, always
+    /// for a personal collection, and from a server that predates it.
+    @ArtworkURL var backdropUrl: String?
+    let backdropThumbhash: String?
+    /// The titles the viewer sees in the collection.
+    let itemCount: Int
+
+    /// Unique within a row: a server and a personal collection could share
+    /// an id.
+    var rowKey: String {
+        switch source {
+        case .library: "library:\(id)"
+        case .user: "user:\(id)"
+        }
+    }
+
+    var isPersonal: Bool {
+        if case .user = source { return true }
+        return false
+    }
+
+    /// The profile that made a personal collection.
+    var creatorProfileId: String? {
+        if case .user(let creatorProfileId) = source { return creatorProfileId }
+        return nil
+    }
+
+    init(
+        id: String,
+        source: Source,
+        title: String,
+        posterUrl: String? = nil,
+        posterThumbhash: String? = nil,
+        backdropUrl: String? = nil,
+        backdropThumbhash: String? = nil,
+        itemCount: Int
+    ) {
+        self.id = id
+        self.source = source
+        self.title = title
+        self.posterUrl = posterUrl
+        self.posterThumbhash = posterThumbhash
+        self.backdropUrl = backdropUrl
+        self.backdropThumbhash = backdropThumbhash
+        self.itemCount = itemCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, source, title, posterUrl, posterThumbhash, backdropUrl, backdropThumbhash
+        case itemCount, libraryId, creatorProfileId
+    }
+
+    /// Throws for an unknown source and for a server collection without a
+    /// library, which no page could open.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        posterUrl = try c.decode(ArtworkURL.self, forKey: .posterUrl).wrappedValue.flatMap { $0.isEmpty ? nil : $0 }
+        posterThumbhash = try c.decodeIfPresent(String.self, forKey: .posterThumbhash).flatMap { $0.isEmpty ? nil : $0 }
+        // Optional extras: a malformed backdrop leaves the card without one
+        // rather than dropping the card.
+        backdropUrl = (try? c.decode(ArtworkURL.self, forKey: .backdropUrl))?.wrappedValue.flatMap { $0.isEmpty ? nil : $0 }
+        backdropThumbhash = ((try? c.decodeIfPresent(String.self, forKey: .backdropThumbhash)) ?? nil)
+            .flatMap { $0.isEmpty ? nil : $0 }
+        itemCount = try c.decodeIfPresent(Int.self, forKey: .itemCount) ?? 0
+        switch try c.decode(String.self, forKey: .source) {
+        case "library":
+            // The API sends the library id as a string; a cached card holds an Int.
+            var libraryId = (try? c.decodeIfPresent(Int.self, forKey: .libraryId)) ?? nil
+            if libraryId == nil {
+                libraryId = try c.decodeIfPresent(String.self, forKey: .libraryId).flatMap { Int($0) }
+            }
+            guard let libraryId else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .libraryId, in: c, debugDescription: "A server collection card needs library_id"
+                )
+            }
+            source = .library(libraryId: libraryId)
+        case "user":
+            let creator = try c.decodeIfPresent(String.self, forKey: .creatorProfileId)
+            source = .user(creatorProfileId: creator.flatMap { $0.isEmpty ? nil : $0 })
+        case let other:
+            throw DecodingError.dataCorruptedError(
+                forKey: .source, in: c, debugDescription: "Unknown collection card source \(other)"
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encodeIfPresent(posterUrl, forKey: .posterUrl)
+        try c.encodeIfPresent(posterThumbhash, forKey: .posterThumbhash)
+        try c.encodeIfPresent(backdropUrl, forKey: .backdropUrl)
+        try c.encodeIfPresent(backdropThumbhash, forKey: .backdropThumbhash)
+        try c.encode(itemCount, forKey: .itemCount)
+        switch source {
+        case .library(let libraryId):
+            try c.encode("library", forKey: .source)
+            try c.encode(libraryId, forKey: .libraryId)
+        case .user(let creatorProfileId):
+            try c.encode("user", forKey: .source)
+            try c.encodeIfPresent(creatorProfileId, forKey: .creatorProfileId)
+        }
+    }
+
+    /// The card as the collection poster cards draw it.
+    var libraryCollection: LibraryCollection {
+        LibraryCollection(
+            id: id,
+            name: title,
+            itemCount: itemCount,
+            posterUrl: posterUrl,
+            posterThumbhash: posterThumbhash,
+            kind: isPersonal ? .userCollections : .regular,
+            creatorProfileId: creatorProfileId
+        )
+    }
+
+    /// The collection's page, opened as the Collections tab opens a server
+    /// collection, keeping the library page's Movies or Shows filter, and as
+    /// the personal collections list opens one of its own.
+    func route(mediaScope: LibraryVideoScope? = nil) -> Route {
+        switch source {
+        case .library(let libraryId):
+            .libraryCollection(libraryId: libraryId, collectionId: id, title: title, kind: .regular, mediaScope: mediaScope)
+        case .user:
+            .collectionDetail(collectionId: id, title: title)
+        }
+    }
+}
+
+/// Decodes one element of a list, keeping nil for an element that fails, so
+/// one bad card leaves the rest of its row.
+struct LossyElement<Element: Decodable>: Decodable {
+    let value: Element?
+
+    init(from decoder: Decoder) throws {
+        value = try? Element(from: decoder)
+    }
+}
+
 struct ResolvedSection: Codable, Identifiable {
+    /// A row whose cards are collections rather than titles.
+    static let collectionPostersType = "collection_posters"
+
     let id: String
     let sectionType: String
     let title: String
@@ -500,9 +689,30 @@ struct ResolvedSection: Codable, Identifiable {
     let titleKey: String?
     /// The values that key's placeholder takes (`{"library": "Movies"}`).
     let titleArgs: [String: String]?
+    /// A row of collections' cards, in the row's order. Such a row has no
+    /// `items`; every other row has no collections.
+    let collections: [SectionCollectionCard]
+    /// The one library the row's filter names, when the viewer can open it.
+    /// Its cards open in that library, as a library page's do, so
+    /// `catalog.scope_versions_to_library` applies to them.
+    let libraryId: Int?
 
-    /// Whether this section is featured (defaults to false if nil).
-    var isFeatured: Bool { featured ?? false }
+    /// Whether this row's cards are collections. Rows like this have no
+    /// titles, so they have no full page, are never the hero, and are left
+    /// out of passes over titles.
+    var holdsCollections: Bool {
+        sectionType == Self.collectionPostersType || !collections.isEmpty
+    }
+
+    /// Whether the row has anything to show. Every page leaves out a row
+    /// without cards.
+    var hasCards: Bool {
+        holdsCollections ? !collections.isEmpty : !items.isEmpty
+    }
+
+    /// Whether this section is featured (defaults to false if nil). A row of
+    /// collections has no title to feature, so it never is.
+    var isFeatured: Bool { (featured ?? false) && !holdsCollections }
 
     /// The section with `items` in place of its own.
     func replacingItems(_ items: [SectionItem]) -> ResolvedSection {
@@ -517,7 +727,9 @@ struct ResolvedSection: Codable, Identifiable {
             customized: customized,
             items: items,
             titleKey: titleKey,
-            titleArgs: titleArgs
+            titleArgs: titleArgs,
+            collections: collections,
+            libraryId: libraryId
         )
     }
 
@@ -542,7 +754,9 @@ struct ResolvedSection: Codable, Identifiable {
         customized: Bool?,
         items: [SectionItem],
         titleKey: String? = nil,
-        titleArgs: [String: String]? = nil
+        titleArgs: [String: String]? = nil,
+        collections: [SectionCollectionCard] = [],
+        libraryId: Int? = nil
     ) {
         self.id = id
         self.sectionType = sectionType
@@ -555,6 +769,8 @@ struct ResolvedSection: Codable, Identifiable {
         self.items = items
         self.titleKey = titleKey
         self.titleArgs = titleArgs
+        self.collections = collections
+        self.libraryId = libraryId
     }
 
     init(from decoder: Decoder) throws {
@@ -572,6 +788,15 @@ struct ResolvedSection: Codable, Identifiable {
         // rather than failing the row.
         titleKey = (try? c.decodeIfPresent(String.self, forKey: .titleKey)) ?? nil
         titleArgs = (try? c.decodeIfPresent([String: String].self, forKey: .titleArgs)) ?? nil
+        // A card that fails to decode is left out, as the server leaves out
+        // collections the viewer can't see; the row keeps the others.
+        collections = ((try? c.decodeIfPresent([LossyElement<SectionCollectionCard>].self, forKey: .collections)) ?? nil)?
+            .compactMap(\.value) ?? []
+        // The API sends the id as a string; a cached row holds an Int. A
+        // malformed one opens the row's cards without a library.
+        let rawLibraryId = (try? c.decode(Int.self, forKey: .libraryId))
+            ?? (try? c.decode(String.self, forKey: .libraryId)).flatMap { Int($0) }
+        libraryId = rawLibraryId.flatMap { $0 > 0 ? $0 : nil }
     }
 }
 
@@ -665,6 +890,9 @@ struct ItemDetail: Codable {
     let episodeNumber: Int?
     let episodeCount: Int?
     let airDate: String?
+    /// The series' episode labels, on a series, season or episode detail:
+    /// "air_date" when its numbers are synthetic (see `EpisodeLabel`).
+    var episodeLabels: String? = nil
     let isSpecials: Bool?
     let userData: LeafItemUserData?
     let versions: [FileVersion]?
@@ -718,6 +946,13 @@ struct ItemDetail: Codable {
     /// its series'. `var` with a default for the same memberwise-initializer
     /// reason as `videos`.
     var themes: ThemeSongSet? = nil
+    /// The viewer's own rating from the v2 detail read (`user_rating`), 1 to
+    /// 10 where 7 is 3.5 stars; nil when unrated or without a profile. The
+    /// server's value at fetch time: a title page shows
+    /// `ItemDetailViewModel.userRating`, which also carries unconfirmed
+    /// edits. `var` with a default for the same memberwise-initializer reason
+    /// as `videos`.
+    var userRating: Int? = nil
 }
 
 extension ItemDetail {
@@ -1036,7 +1271,24 @@ struct EpisodeListItem: Codable, Identifiable, Hashable {
     /// This profile's metadata language when the episode's description is
     /// not in it yet. The season's translation job covers it.
     var pendingTranslationLanguage: String? = nil
+    /// The last episode this row's video plays when it holds several
+    /// consecutive episodes (a multi-episode file); nil for a single episode.
+    /// See `EpisodeRange`.
+    var episodeNumberEnd: Int? = nil
+    /// The later episodes the row's video also plays, in order. The season
+    /// list leaves them out as rows of their own.
+    var spannedEpisodes: [SpannedEpisode]? = nil
     var id: String { contentId }
+}
+
+/// A later episode a multi-episode row's video plays.
+struct SpannedEpisode: Codable, Hashable {
+    let contentId: String
+    let episodeNumber: Int
+    let title: String?
+    let overview: String?
+    /// This episode's fields machine-translated by AI (`overview`).
+    var machineTranslatedFields: [String]? = nil
 }
 
 struct EpisodeFile: Codable, Hashable {
@@ -1450,6 +1702,11 @@ struct WatchDetail {
     let seriesTitle: String?
     let seasonNumber: Int?
     let episodeNumber: Int?
+    /// The series' episode labels ("air_date") and the episode's air date,
+    /// from `/watch`; the player names a date-labeled episode by its date.
+    /// Nil offline and from older servers: the player shows the numbers.
+    var episodeLabels: String? = nil
+    var airDate: String? = nil
     /// Server-resolved subtitle policy for this content. Computed from
     /// per-series → library → profile prefs cascade. Absent when the
     /// user hasn't configured anything that applies. Consumed by the
@@ -1464,6 +1721,11 @@ struct WatchDetail {
     /// The server's watch choices; their order breaks the last tie between
     /// cuts. Nil from servers that predate it.
     var playbackVariants: [PlaybackVariant]? = nil
+    /// Audio track ordinals folded in from unsettled local writes
+    /// (`TrackSelectionPersistence.Settlement`), keyed by `fileId`. Unlike a
+    /// server-resolved `effectiveAudioTrackIndex`, these are explicit viewer
+    /// choices not yet stored on the server and must be sent at playback start.
+    var unsettledAudioTrackIndexByFileId: [Int: Int] = [:]
 
     /// "Show forced subtitles" for this content. The server omits
     /// `effective_show_forced_subtitles` when no stored setting applies, and
@@ -1485,6 +1747,18 @@ struct UserCollection: Codable, Identifiable {
     @ArtworkURL var posterUrl: String? = nil
     let posterThumbhash: String?
     let includeInServerCollections: Bool?
+    var isShared: Bool? = nil
+    var creatorProfileId: String? = nil
+    var profileId: String? = nil
+    var contains: Bool? = nil
+
+    /// True when the acting profile created this collection and can mutate it.
+    /// Older servers without `creator_profile_id` only return the acting profile's own collections.
+    func isOwnedBy(profileId activeProfileId: String?) -> Bool {
+        guard let creator = creatorProfileId, !creator.isEmpty else { return true }
+        guard let activeProfileId, !activeProfileId.isEmpty else { return false }
+        return creator == activeProfileId
+    }
 }
 
 /// A user-defined grouping bucket for personal collections: the v2
@@ -1561,6 +1835,12 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
     let kind: LibraryCollectionKind?
     /// Creator profile id, populated only for [LibraryCollectionKind.userCollections].
     let creatorProfileId: String?
+    /// Library IDs that contain this curated server collection when reported by the server.
+    let libraryIds: [String]?
+
+    var parsedLibraryIds: Set<Int> {
+        Set((libraryIds ?? []).compactMap(Int.init))
+    }
 
     /// Server emits `title`, not `name`. All other fields go through the
     /// shared `.convertFromSnakeCase` strategy — camelCase raw values
@@ -1574,6 +1854,7 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         case posterThumbhash
         case kind
         case creatorProfileId
+        case libraryIds
     }
 
     /// Convenience initializer for code that constructs from a wire
@@ -1586,7 +1867,8 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         posterUrl: String? = nil,
         posterThumbhash: String? = nil,
         kind: LibraryCollectionKind? = nil,
-        creatorProfileId: String? = nil
+        creatorProfileId: String? = nil,
+        libraryIds: [String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -1596,6 +1878,7 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         self.posterThumbhash = posterThumbhash
         self.kind = kind
         self.creatorProfileId = creatorProfileId
+        self.libraryIds = libraryIds
     }
 
     init(from decoder: Decoder) throws {
@@ -1615,6 +1898,7 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
             kind = nil
         }
         creatorProfileId = try c.decodeIfPresent(String.self, forKey: .creatorProfileId)
+        libraryIds = try c.decodeIfPresent([String].self, forKey: .libraryIds)
     }
 }
 

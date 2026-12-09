@@ -43,7 +43,7 @@ struct TVApprovalCard: View {
                 result(
                     symbol: "checkmark.circle.fill", tint: .green,
                     title: Text(signedIn ? LocalizedStringResource.signInTvSignedIn : .signInTvSigningIn),
-                    detail: signedIn ? Text(.tvPairApprovalChooseProfile(request.deviceName)) : nil
+                    detail: signedIn ? request.deviceName.map { Text(.tvPairApprovalChooseProfile($0)) } : nil
                 )
                 closeButton(.commonDone)
             case .unconfirmed:
@@ -100,50 +100,57 @@ struct TVApprovalCard: View {
     private func review(_ request: TVApprovalRequest, busy: Bool, declining: Bool) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(.signInTvCardTitle(request.deviceName))
-                    .font(.weFlixTitle)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let platform = request.platformLabel {
-                    Text(platform).font(.weFlixCaption).foregroundStyle(.secondary)
+                Group {
+                    if let deviceName = request.deviceName {
+                        Text(.signInTvCardTitle(deviceName))
+                    } else {
+                        Text(.signInTvCardTitleGeneric)
+                    }
+                }
+                .font(.siloTitle)
+                .fixedSize(horizontal: false, vertical: true)
+                if let platform = request.platformLabel,
+                   request.deviceName.map({ platform.caseInsensitiveCompare($0) != .orderedSame }) ?? true {
+                    Text(platform).font(.siloCaption).foregroundStyle(.secondary)
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(.signInTvCheckCode).font(.weFlixCaption).foregroundStyle(.secondary)
+                Text(.signInTvCheckCode).font(.siloCaption).foregroundStyle(.secondary)
                 Text(request.code)
-                    .font(.weFlixPIN)
+                    .font(.siloPIN)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .accessibilityLabel(Text(DeviceUserCode.spokenCharacters(request.code)).speechSpellsOutCharacters())
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(signInLine(request)).font(.weFlixBody).fixedSize(horizontal: false, vertical: true)
+                Text(signInLine(request)).font(.siloBody).fixedSize(horizontal: false, vertical: true)
                 if offersAnotherAccount {
                     Button(.tvPairApprovalNotYou) { choosesAccount = true }
-                        .font(.weFlixCaption)
+                        .font(.siloCaption)
                         .disabled(busy)
                 }
             }
 
             Label(Self.profilesLine, systemImage: "person.2")
-                .font(.weFlixCaption)
+                .font(.siloCaption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Label(Self.onlyApproveInFrontLine, systemImage: "exclamationmark.shield")
-                .font(.weFlixCaption)
+                .font(.siloCaption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let line = requestedLine(request) {
-                Text(line).font(.weFlixCaption).foregroundStyle(.secondary)
+                Text(line).font(.siloCaption).foregroundStyle(.secondary)
             }
 
             Button {
                 Task { await model.approve() }
             } label: {
                 HStack {
-                    if busy && !declining { ProgressView().tint(Color.weFlixBackground) }
-                    Text(.signInTvApprove).font(.weFlixHeadline)
+                    if busy && !declining { ProgressView().tint(Color.siloBackground) }
+                    Text(.signInTvApprove).font(.siloHeadline)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
@@ -161,7 +168,7 @@ struct TVApprovalCard: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 6)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Color.weFlixSecondaryText)
+            .foregroundStyle(Color.siloSecondaryText)
             .disabled(busy)
         }
     }
@@ -209,7 +216,7 @@ struct TVApprovalCard: View {
                    title: Text(.tvPairApprovalNotFoundOn(serverName)),
                    detail: Text(.tvPairApprovalNotFoundDetail))
             if !otherServers.isEmpty {
-                Text(.tvPairApprovalTryAnotherServer).font(.weFlixCaption).foregroundStyle(.secondary)
+                Text(.tvPairApprovalTryAnotherServer).font(.siloCaption).foregroundStyle(.secondary)
                 ForEach(otherServers) { server in
                     Button {
                         onChooseServer(server)
@@ -222,7 +229,7 @@ struct TVApprovalCard: View {
             }
             if let onEnterAnotherCode {
                 Button(action: onEnterAnotherCode) {
-                    Text(.tvPairApprovalEnterAnotherCode).font(.weFlixHeadline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                    Text(.tvPairApprovalEnterAnotherCode).font(.siloHeadline).frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
                 .pairingPrimaryButton()
             }
@@ -233,9 +240,9 @@ struct TVApprovalCard: View {
     private func result(symbol: String, tint: Color, title: Text, detail: Text?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: symbol).font(.system(size: 36)).foregroundStyle(tint).accessibilityHidden(true)
-            title.font(.weFlixHeadline).fixedSize(horizontal: false, vertical: true)
+            title.font(.siloHeadline).fixedSize(horizontal: false, vertical: true)
             if let detail {
-                detail.font(.weFlixCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                detail.font(.siloCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
@@ -243,7 +250,7 @@ struct TVApprovalCard: View {
 
     private func closeButton(_ title: LocalizedStringResource) -> some View {
         Button(action: onClose) {
-            Text(title).font(.weFlixHeadline).frame(maxWidth: .infinity).padding(.vertical, 6)
+            Text(title).font(.siloHeadline).frame(maxWidth: .infinity).padding(.vertical, 6)
         }
         .buttonStyle(.bordered)
         .controlSize(.large)

@@ -1542,6 +1542,17 @@ actor TokenStore {
         )
     }
 
+    /// The active remote-playback handoff owner when a temporary scope is
+    /// installed, readable synchronously without awaiting the actor, or nil
+    /// while persistent credentials own the slot.
+    nonisolated var temporaryOwnerSnapshot: CredentialOwnerSnapshot? {
+        ownerMirror.withLock { mirror in
+            mirror.temporary.map {
+                CredentialOwnerSnapshot(credentialGenerationID: $0.generation, profileId: $0.profileId)
+            }
+        }
+    }
+
     private func publishOwnerMirror() {
         let persistent = persistentCredentialGenerationID
         let temporary = temporaryScope.map { (generation: $0.credentialGenerationID, profileId: $0.profileId) }
@@ -1606,14 +1617,17 @@ actor TokenStore {
     /// Commits profile ID and verification proof in one actor turn after the
     /// caller has closed HTTP dispatch. Persistent mutations fail closed while
     /// a temporary remote-playback identity owns request authentication.
+    /// `requiringNoOpenProfile` refuses when a profile opened meanwhile.
     func activateProfile(
         profileID: String,
         profileToken: String?,
-        expectedAccount: RefreshAccountIdentity
+        expectedAccount: RefreshAccountIdentity,
+        requiringNoOpenProfile: Bool = false
     ) -> Bool {
         guard temporaryScope == nil,
               refreshAccountIdentity() == expectedAccount,
-              !profileID.isEmpty else {
+              !profileID.isEmpty,
+              !requiringNoOpenProfile || defaults.string(forKey: profileIdDefaultsKey) == nil else {
             return false
         }
         ensureLoaded()

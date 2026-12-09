@@ -43,7 +43,7 @@ struct CompanionPairingCard: View {
                 .accessibilityHidden(started)
 
             card
-                .weFlixFormWidth(540)
+                .siloFormWidth(540)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
                 .offset(y: appeared ? 0 : 700)
@@ -116,9 +116,9 @@ struct CompanionPairingCard: View {
             case let .pickAccounts(_, sections):
                 accountPicker(sections, listScrolls: !scrollsWhole)
                     .onAppear { preselect() }
-            case let .confirmMatch(_, serverName, serverHost, accountName, code, matchWords, step):
+            case let .confirmMatch(_, serverName, serverHost, accountName, code, _, step):
                 confirm(serverName: serverName, serverHost: serverHost, accountName: accountName,
-                        code: code, matchWords: matchWords, step: step)
+                        code: code, step: step)
             case let .working(progress):
                 progressStep(title: server == nil ? LocalizedStringResource.companionSetupProgressTitle : .companionSigninProgressTitle, subtitle: progress)
             case let .finished(signedIn, failed):
@@ -136,12 +136,12 @@ struct CompanionPairingCard: View {
             heroGlyph.padding(.bottom, 16)
             if let server {
                 Text(.companionOfferSigninTitle(tv.name, server.displayName))
-                    .font(.weFlixTitle)
+                    .font(.siloTitle)
                     .multilineTextAlignment(.center)
                 // Unauthenticated Bonjour: the name and state are the TV's
                 // claim, checked against its code on the next step.
                 Text(.companionOfferSigninBody(tv.name))
-                    .font(.weFlixCaption)
+                    .font(.siloCaption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
@@ -151,12 +151,12 @@ struct CompanionPairingCard: View {
                 primaryButton(.commonSignIn) { setUp() }.padding(.top, 22)
             } else {
                 Text(.companionSetUpTitle(tv.name))
-                    .font(.weFlixTitle)
+                    .font(.siloTitle)
                     .multilineTextAlignment(.center)
                 Text(tv.isRoku
                      ? LocalizedStringResource.companionSetUpBodyRoku(tv.name, UIDevice.current.model)
                      : .companionSetUpBody(tv.name, UIDevice.current.model))
-                    .font(.weFlixCaption)
+                    .font(.siloCaption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
@@ -172,7 +172,7 @@ struct CompanionPairingCard: View {
     private func signInAccountChoice(_ server: ServerEntry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(.companionSignInAsLead(tv.name, server.displayName))
-                .font(.weFlixCaption)
+                .font(.siloCaption)
                 .foregroundStyle(.secondary)
                 // Long TV and server names wrap instead of truncating.
                 .fixedSize(horizontal: false, vertical: true)
@@ -214,7 +214,7 @@ struct CompanionPairingCard: View {
             }
             if let note = Self.chooserNote(chooser, tvName: tv.name, limitReached: limitReached) {
                 Text(note)
-                    .font(.weFlixCaption)
+                    .font(.siloCaption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.top, 10)
@@ -237,10 +237,10 @@ struct CompanionPairingCard: View {
                 Image(systemName: "server.rack")
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: 26, height: 26)
-                    .background(Color.weFlixIconTile, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Color.siloIconTile, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .foregroundStyle(.white)
                 Text(section.server.displayName)
-                    .font(.weFlixBody.weight(.semibold))
+                    .font(.siloBody.weight(.semibold))
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
@@ -273,18 +273,18 @@ struct CompanionPairingCard: View {
         return Button(action: action) {
             HStack(spacing: 12) {
                 Text(String(name.prefix(1)).uppercased())
-                    .font(.weFlixBody.weight(.semibold))
+                    .font(.siloBody.weight(.semibold))
                     .frame(width: 32, height: 32)
-                    .background(Color.weFlixIconTile, in: Circle())
+                    .background(Color.siloIconTile, in: Circle())
                     .foregroundStyle(.white)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isActiveAccount ? AppLanguage.string(.companionAccountThisDevice(name, UIDevice.current.model)) : name)
-                        .font(.weFlixBody)
+                        .font(.siloBody)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if unavailable == .needsSignIn {
                         Text(.companionAccountSignInAgainOn(UIDevice.current.model))
-                            .font(.weFlixCaption)
+                            .font(.siloCaption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -292,12 +292,12 @@ struct CompanionPairingCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 22))
-                    .foregroundStyle(isOn ? Color.weFlixOnSurface : Color.secondary)
+                    .foregroundStyle(isOn ? Color.siloOnSurface : Color.secondary)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(
-                isOn ? Color.weFlixChromeSelectedFill : Color.weFlixChromeRestingFill,
+                isOn ? Color.siloChromeSelectedFill : Color.siloChromeRestingFill,
                 in: RoundedRectangle(cornerRadius: 13, style: .continuous)
             )
             .opacity(unavailable == nil ? 1 : 0.5)
@@ -332,48 +332,36 @@ struct CompanionPairingCard: View {
     /// and Android: the code, which server and account, what approving
     /// grants, and the warning.
     private func confirm(serverName: String, serverHost: String, accountName: String?,
-                         code: String, matchWords: String?, step: String?) -> some View {
+                         code: String, step: String?) -> some View {
         VStack(spacing: 0) {
             if let step {
                 Text(step)
-                    .font(.weFlixCaption)
+                    .font(.siloCaption)
                     .foregroundStyle(.tertiary)
                     .padding(.bottom, 4)
             }
             Text(.companionConfirmCheck(tv.name))
-                .font(.weFlixCaption)
+                .font(.siloCaption)
                 .foregroundStyle(.secondary)
             Text(DeviceUserCode.display(code))
-                .font(.weFlixPIN)
+                .font(.siloPIN)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.top, 8)
                 .accessibilityLabel(Text(DeviceUserCode.spokenCharacters(code)).speechSpellsOutCharacters())
-            // Rollout fallback: TVs released before user codes show only the
-            // match words. Remove together with Android's
-            // CompanionPairingBottomOverlay line, the web /activate card's
-            // "Older TV apps show ..." line and the Apple TV pairing panel's
-            // "Older phones show ..." line.
-            if let olderTVLine = Self.olderTVLine(matchWords: matchWords) {
-                Text(olderTVLine)
-                    .font(.weFlixCaption)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
-            }
             Text(TVApprovalCard.signInLine(serverName: serverName, serverHost: serverHost, accountName: accountName))
-                .font(.weFlixBody)
+                .font(.siloBody)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
             Text(TVApprovalCard.profilesLine)
-                .font(.weFlixCaption)
+                .font(.siloCaption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
             Text(TVApprovalCard.onlyApproveInFrontLine)
-                .font(.weFlixCaption)
+                .font(.siloCaption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -383,13 +371,6 @@ struct CompanionPairingCard: View {
             tertiaryButton(.companionConfirmDoesntMatch) { Task { await coordinator?.declineMatch() } }
                 .padding(.top, 4)
         }
-    }
-
-    /// The line under the code naming what TVs released before user codes
-    /// show instead; the same wording as Android and the web `/activate` card.
-    static func olderTVLine(matchWords: String?) -> String? {
-        guard let words = matchWords?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return nil }
-        return AppLanguage.string(.companionConfirmOlderTv(words.uppercased()))
     }
 
     private func finished(signedIn: [String], failed: [CompanionPairingCoordinator.FailedServer]) -> some View {
@@ -404,19 +385,19 @@ struct CompanionPairingCard: View {
                 : (server == nil
                     ? (failed.isEmpty ? .companionSetUpDone(tv.name) : .companionSetUpDonePartial(tv.name))
                     : .companionSigninDoneTitle(tv.name)))
-                .font(.weFlixHeadline)
+                .font(.siloHeadline)
                 .multilineTextAlignment(.center)
             // One line per server: "Home — alex, sam".
             ForEach(signedIn.indices, id: \.self) { index in
                 Text(signedIn[index])
-                    .font(.weFlixBody)
+                    .font(.siloBody)
                     .multilineTextAlignment(.center)
                     .padding(.top, 4)
             }
             ForEach(failed.indices, id: \.self) { index in
                 let failure = failed[index]
                 Text(failure.summary)
-                    .font(.weFlixCaption)
+                    .font(.siloCaption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.top, 4)
@@ -437,7 +418,7 @@ struct CompanionPairingCard: View {
                 .foregroundStyle(.yellow)
                 .padding(.bottom, 12)
             Text(message)
-                .font(.weFlixBody)
+                .font(.siloBody)
                 .multilineTextAlignment(.center)
             primaryButton(.companionTryAgain) { retry() }.padding(.top, 22)
             tertiaryButton(.companionClose) { dismiss() }.padding(.top, 4)
@@ -457,8 +438,8 @@ struct CompanionPairingCard: View {
         HStack(spacing: 12) {
             Image(systemName: "tv").font(.system(size: 22)).frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.weFlixHeadline)
-                Text(subtitle).font(.weFlixCaption).foregroundStyle(.secondary)
+                Text(title).font(.siloHeadline)
+                Text(subtitle).font(.siloCaption).foregroundStyle(.secondary)
             }
             Spacer()
         }
@@ -467,9 +448,9 @@ struct CompanionPairingCard: View {
 
     private func progressStep(title: LocalizedStringResource, subtitle: String) -> some View {
         VStack(spacing: 10) {
-            Text(title).font(.weFlixHeadline)
+            Text(title).font(.siloHeadline)
             Text(subtitle)
-                .font(.weFlixCaption)
+                .font(.siloCaption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             ProgressView().padding(.top, 4)
@@ -483,17 +464,17 @@ struct CompanionPairingCard: View {
 
     private func primaryButton(_ title: LocalizedStringResource, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.weFlixHeadline).frame(maxWidth: .infinity).padding(.vertical, 6)
+            Text(title).font(.siloHeadline).frame(maxWidth: .infinity).padding(.vertical, 6)
         }
         .pairingPrimaryButton()
     }
 
     private func tertiaryButton(_ title: LocalizedStringResource, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.weFlixBody).frame(maxWidth: .infinity).padding(.vertical, 8)
+            Text(title).font(.siloBody).frame(maxWidth: .infinity).padding(.vertical, 8)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color.weFlixSecondaryText)
+        .foregroundStyle(Color.siloSecondaryText)
     }
 
     private func cancelButton() -> some View {
@@ -564,8 +545,8 @@ extension View {
         self
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .tint(.weFlixOnSurface)
-            .foregroundStyle(Color.weFlixBackground)
+            .tint(.siloOnSurface)
+            .foregroundStyle(Color.siloBackground)
     }
 }
 #endif
