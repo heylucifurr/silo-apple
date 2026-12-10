@@ -172,8 +172,10 @@ struct HomeView: View {
                         title: AppLanguage.string(.homeEmpty, locale: locale),
                         subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
                     ) {
-                        customizeHomeButton
-                            .padding(.top, 4)
+                        if AppVisibility.showsHomeCustomization {
+                            customizeHomeButton
+                                .padding(.top, 4)
+                        }
                     }
                 }
             }
@@ -310,12 +312,14 @@ struct HomeView: View {
 
                 // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
                 // so customizing Home stays discoverable without cluttering the top bar.
-                HStack {
-                    Spacer(minLength: 0)
-                    customizeHomeButton
-                    Spacer(minLength: 0)
+                if AppVisibility.showsHomeCustomization {
+                    HStack {
+                        Spacer(minLength: 0)
+                        customizeHomeButton
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 8)
                 }
-                .padding(.top, 8)
             }
             // Clear runway under the pinned header. The first row starts right
             // below it, at the same height as on the Libraries and For You tabs.
@@ -411,11 +415,11 @@ struct HomeView: View {
                     }
                 }
             },
-            onCustomizeHome: {
+            onCustomizeHome: AppVisibility.showsHomeCustomization ? {
                 withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                     isCustomizingHome = true
                 }
-            }
+            } : nil
         )
         // A row filtered to one library opens its cards there, as that
         // library's page does. Its full page stays Home's.

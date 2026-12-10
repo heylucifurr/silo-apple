@@ -36,4 +36,14 @@ enum AppVisibility {
 
     /// "Change server" on the profile picker, in the footer beside Sign out.
     static let showsChangeServer = false
+
+    /// Home's "Customize home" entry points: the button under the feed, the
+    /// twin in the empty state, the row menu's Customize Home item, and the
+    /// Settings row that opens the same editor.
+    static let showsHomeCustomization = false
+
+    /// Settings ▸ Accounts: "Add a server", and "Remove server" under each
+    /// saved server. A build that ships one address has nothing to add or
+    /// remove, and removing the only server is a dead end.
+    static let showsServerManagement = false
 }

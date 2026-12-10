@@ -42,11 +42,13 @@ struct TVAccountsSettingsView: View {
                     serverSection(server)
                 }
 
-                row(.settingsAccountsAddServer, id: .addServer) {
-                    // Pushed, so Menu returns here (TVMainTabView `.serverSetup`).
-                    router.navigate(to: .serverSetup)
+                if AppVisibility.showsServerManagement {
+                    row(.settingsAccountsAddServer, id: .addServer) {
+                        // Pushed, so Menu returns here (TVMainTabView `.serverSetup`).
+                        router.navigate(to: .serverSetup)
+                    }
+                    .padding(.top, 18)
                 }
-                .padding(.top, 18)
 
                 Text(.settingsAccountsFooterAppleTv)
                     .font(.system(size: 20))
@@ -136,8 +138,10 @@ struct TVAccountsSettingsView: View {
         row(.accountsAddAccountOnServer(server.displayName), id: .addAccount(server.id)) {
             router.beginAddAccount(onServer: server.id)
         }
-        row(.settingsAccountsRemove, id: .removeServer(server.id), isDestructive: true) {
-            Task { await router.confirmRemoveServer(server.id) }
+        if AppVisibility.showsServerManagement {
+            row(.settingsAccountsRemove, id: .removeServer(server.id), isDestructive: true) {
+                Task { await router.confirmRemoveServer(server.id) }
+            }
         }
     }
 

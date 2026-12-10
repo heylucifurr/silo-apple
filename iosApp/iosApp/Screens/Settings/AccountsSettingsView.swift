@@ -17,15 +17,17 @@ struct AccountsSettingsView: View {
                 serverSection(server)
             }
 
-            Section {
-                Button {
-                    router.resetToServerSetup()
-                } label: {
-                    Label(.accountsAddAServer, systemImage: "plus")
-                        .foregroundColor(.weFlixOnSurface)
+            if AppVisibility.showsServerManagement {
+                Section {
+                    Button {
+                        router.resetToServerSetup()
+                    } label: {
+                        Label(.accountsAddAServer, systemImage: "plus")
+                            .foregroundColor(.weFlixOnSurface)
+                    }
                 }
+                .listRowBackground(Color.weFlixGroupedCell)
             }
-            .listRowBackground(Color.weFlixGroupedCell)
         }
         .settingsListChrome()
         .navigationTitle(Text(.accountsTitle))
@@ -69,10 +71,12 @@ struct AccountsSettingsView: View {
                     .foregroundColor(.weFlixOnSurface)
             }
 
-            Button(role: .destructive) {
-                Task { await router.confirmRemoveServer(server.id) }
-            } label: {
-                Label(.accountsRemoveServer, systemImage: "trash")
+            if AppVisibility.showsServerManagement {
+                Button(role: .destructive) {
+                    Task { await router.confirmRemoveServer(server.id) }
+                } label: {
+                    Label(.accountsRemoveServer, systemImage: "trash")
+                }
             }
         } header: {
             ServerSectionHeader(server: server)
