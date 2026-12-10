@@ -3,10 +3,22 @@ import Foundation
 enum WeFlixControlProtocol {
     static let version = 2
     static let supportedVersions = [1, 2]
-    static let serviceType = "_silocast._tcp"
+    static let serviceType = "_weflixcast._tcp"
     /// The Roku receiver's own advertisement. A separate type, because a
     /// Roku can't speak TLS and phones that only do aren't to list it.
-    static let rokuServiceType = "_silocast-roku._tcp"
+    static let rokuServiceType = "_weflixcast-roku._tcp"
+    /// Service types this client emitted before the rename, and what Android
+    /// TVs and Rokus built from the pre-rename client still advertise.
+    static let legacyServiceType = "_silocast._tcp"
+    static let legacyRokuServiceType = "_silocast-roku._tcp"
+    /// Every type a phone browses for, new first.
+    static let browsableServiceTypes = [serviceType, legacyServiceType, rokuServiceType, legacyRokuServiceType]
+
+    /// Whether a browsed service type is a Roku's, under either the current or
+    /// the pre-rename advertisement.
+    static func isRokuServiceType(_ serviceType: String) -> Bool {
+        serviceType == rokuServiceType || serviceType == legacyRokuServiceType
+    }
 
     static func negotiatedVersion(with peer: [Int]) -> Int? {
         supportedVersions.filter(peer.contains).max()
