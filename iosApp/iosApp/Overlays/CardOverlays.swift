@@ -5,9 +5,9 @@ import UIKit
 #endif
 
 /// Renders the enabled overlay badges for an item where the profile's prefs
-/// place them: the top-left corner, the two bottom corners, and a rail
-/// centred on each side edge. Designed to layer over a card's artwork, under
-/// any focus chrome. Adds nothing when no badge is visible.
+/// place them: the four corners and a rail centred on each side edge. Designed
+/// to layer over a card's artwork, under any focus chrome. Adds nothing when no
+/// badge is visible.
 ///
 /// The layout rules are the web's (`web/src/components/overlays/CardOverlays.tsx`
 /// and `docs/architecture/card-overlays.md` in silo-server), so a card looks
@@ -15,8 +15,8 @@ import UIKit
 ///
 /// - A corner draws at most three badges and a rail four; the rest are
 ///   dropped rather than overlapping.
-/// - The top-right corner belongs to `CardWatchStatus`. No badge is drawn
-///   there, and the top row stops short of it on poster cards.
+/// - `CardWatchStatus` keeps the very corner of a poster's top-right; badges
+///   placed there start to its left, and the top-left row stops short of it.
 /// - A filled badge on a rail is a tab, flush against the card edge.
 /// - The bottom corners share the bottom edge row by row.
 /// - The `band` preset draws each edge's badges as one strip over a scrim.
@@ -61,6 +61,7 @@ struct CardOverlays: View {
     var body: some View {
         let preset = OverlayPresets.preset(prefs.preset).applying(prefs.style)
         let topLeft = resolve(.topLeft, preset: preset, limit: Self.maxBadgesPerCorner)
+        let topRight = resolve(.topRight, preset: preset, limit: Self.maxBadgesPerCorner)
         let bottomLeft = resolve(.bottomLeft, preset: preset, limit: Self.maxBadgesPerCorner)
         let bottomRight = resolve(.bottomRight, preset: preset, limit: Self.maxBadgesPerCorner)
         let leftRail = resolve(.leftEdge, preset: preset, limit: Self.maxBadgesPerRail)
@@ -100,6 +101,21 @@ struct CardOverlays: View {
                         BadgeStack(badges: topLeft, alignment: .leading, context: context)
                             .padding(EdgeInsets(top: inset, leading: inset, bottom: 0, trailing: topTrailing))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                }
+                if !topRight.isEmpty {
+                    if band {
+                        BandMarks(badges: topRight, context: context)
+                            .padding(EdgeInsets(top: inset, leading: inset, bottom: inset * 3, trailing: topTrailing))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .background(Self.bandScrim(from: .top))
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    } else {
+                        // Trailing stays clear of the watch-status indicator,
+                        // which keeps the very corner on a poster.
+                        BadgeStack(badges: topRight, alignment: .trailing, context: context)
+                            .padding(EdgeInsets(top: inset, leading: inset, bottom: 0, trailing: topTrailing))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     }
                 }
                 if !leftRail.isEmpty {
