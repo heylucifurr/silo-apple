@@ -129,7 +129,7 @@ struct RecommendationsView: View {
             TabTopBarActions(
                 onSearch: { router.navigate(to: .search) },
                 onOpenSettings: { router.navigate(to: .settings) },
-                onOpenDownloads: { router.navigate(to: .downloads) },
+                onOpenRequests: { router.navigate(to: .requestsHub) },
                 onSwitchProfile: {
                     router.switchProfile()
                 },

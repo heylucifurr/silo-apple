@@ -63,7 +63,7 @@ struct MacSidebar: View {
                 profile: profileStore.profile,
                 showsName: true,
                 onOpenSettings: { router.navigate(to: .settings) },
-                onOpenDownloads: { onSelect(.app(.downloads)) },
+                onOpenRequests: { onSelect(.app(.requests)) },
                 onSwitchProfile: { router.switchProfile() },
                 onSignOut: { router.signOutAndReset() }
             )
