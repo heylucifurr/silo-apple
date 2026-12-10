@@ -19,6 +19,12 @@ struct HomeView: View {
     var onTopMenuFocusRequest: (() -> Void)? = nil
 
     @State private var viewModel = HomeViewModel()
+    #if os(tvOS)
+    /// Tokens that ping-pong focus between the Home hero and the rows below it.
+    /// With no hero they stay untouched and the feed behaves as before.
+    @State private var tvHeroFocusToken = 0
+    @State private var tvFeedFocusToken = 0
+    #endif
     #if !os(tvOS)
     @State private var isCustomizingHome = false
     @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
@@ -86,19 +92,7 @@ struct HomeView: View {
         // library Browse tabs; Home supplies only the server-resolved Home rows.
         Group {
             if !viewModel.sections.isEmpty {
-                TVSkylineSectionFeed(
-                    sections: viewModel.sections,
-                    focusRequest: homeFocusRequest,
-                    detailReturnFocusRequest: detailReturnFocusRequest,
-                    isTopMenuFocused: isTopMenuFocused,
-                    onTopMenuFocusRequest: onTopMenuFocusRequest,
-                    onItemTap: navigateToDetail,
-                    onExploreAll: { section in
-                        router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home)))
-                    },
-                    onRemoveFromContinueWatching: dismissContinueWatching,
-                    onSetWatched: setWatched
-                )
+                tvFeed
             } else if let error = viewModel.error {
                 ErrorView(
                     state: error,
@@ -283,19 +277,24 @@ struct HomeView: View {
 
     #if os(iOS)
     private var scrollContent: some View {
-        feedScrollView(topSafeAreaInset: 0)
+        GeometryReader { geometry in
+            feedScrollView(topSafeAreaInset: 0, pageWidth: geometry.size.width)
+        }
     }
     #elseif os(macOS)
     private var scrollContent: some View {
         GeometryReader { geometry in
-            feedScrollView(topSafeAreaInset: geometry.safeAreaInsets.top)
-                .weFlixScrollEdgeEffect()
+            feedScrollView(
+                topSafeAreaInset: geometry.safeAreaInsets.top,
+                pageWidth: geometry.size.width
+            )
+            .weFlixScrollEdgeEffect()
         }
     }
     #endif
 
     #if !os(tvOS)
-    private func feedScrollView(topSafeAreaInset: CGFloat) -> some View {
+    private func feedScrollView(topSafeAreaInset: CGFloat, pageWidth: CGFloat) -> some View {
         let sections = feedSections
         return ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
@@ -306,8 +305,12 @@ struct HomeView: View {
                 #endif
 
                 ForEach(sections) { section in
-                    feedSection(section, leadsPage: section.id == sections.first?.id)
-                        .onAppear { warmRows(after: section) }
+                    feedSection(
+                        section,
+                        leadsPage: section.id == sections.first?.id,
+                        pageWidth: pageWidth
+                    )
+                    .onAppear { warmRows(after: section) }
                 }
 
                 // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
@@ -356,27 +359,41 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
-    /// The displayed rows in feed order. The Mac draws the first featured
-    /// section as a hero at the top of the page wherever it sits in the Home
-    /// order, as web does; any other featured section stays a row in place.
+    /// The displayed rows in feed order. The first featured section is drawn as
+    /// a hero at the top of the page wherever it sits in the Home order, as web
+    /// does; any other featured section stays a row in place.
     private var feedSections: [ResolvedSection] {
         var sections = viewModel.sections
-        #if os(macOS)
         if let index = sections.firstIndex(where: \.isFeatured), index > 0 {
             sections.insert(sections.remove(at: index), at: 0)
         }
-        #endif
         return sections
     }
 
     @ViewBuilder
-    private func feedSection(_ section: ResolvedSection, leadsPage: Bool) -> some View {
+    private func feedSection(
+        _ section: ResolvedSection,
+        leadsPage: Bool,
+        pageWidth: CGFloat
+    ) -> some View {
         #if os(macOS)
         if leadsPage, section.isFeatured {
             MacFeaturedHero(section: section)
                 // The hero sits flush with the top of the window, so it takes
                 // back the stack's leading gap and the page's top margin.
                 .padding(.top, -(HomeFeedMetrics.sectionSpacing + WeFlixTheme.padding))
+        } else {
+            feedRow(section)
+        }
+        #elseif os(iOS)
+        if leadsPage, section.isFeatured {
+            PhoneHomeHero(
+                section: section,
+                // The card is inset from the page edges and capped on a tablet;
+                // its height follows from its aspect.
+                cardWidth: max(240, min(pageWidth - 2 * PhoneHomeHero.pageInset, 720)),
+                onOpen: { openHeroItem($0) }
+            )
         } else {
             feedRow(section)
         }
@@ -441,6 +458,56 @@ struct HomeView: View {
     }
     #endif
 
+    #if os(tvOS)
+    /// The rows with the first featured section lifted out as the hero. With no
+    /// featured section, this is exactly the feed as before.
+    private var tvSections: (hero: ResolvedSection?, rows: [ResolvedSection]) {
+        var sections = viewModel.sections
+        guard let index = sections.firstIndex(where: \.isFeatured),
+              !sections[index].items.isEmpty else { return (nil, sections) }
+        let hero = sections.remove(at: index)
+        return (hero, sections)
+    }
+
+    /// The Skyline feed, plus the featured hero over its marquee band when the
+    /// server flags a row. The feed renders full height either way, so its rows
+    /// band is unchanged; the hero covers the marquee area above it.
+    private var tvFeed: some View {
+        let split = tvSections
+        return ZStack(alignment: .top) {
+            TVSkylineSectionFeed(
+                sections: split.rows,
+                focusRequest: split.hero == nil ? homeFocusRequest : tvFeedFocusToken,
+                detailReturnFocusRequest: detailReturnFocusRequest,
+                isTopMenuFocused: isTopMenuFocused,
+                // With a hero, Up at the first row returns to the hero rather
+                // than the top menu; the hero's own Up reaches the menu.
+                onTopMenuFocusRequest: split.hero == nil
+                    ? onTopMenuFocusRequest
+                    : { tvHeroFocusToken += 1 },
+                onItemTap: navigateToDetail,
+                onExploreAll: { section in
+                    router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home)))
+                },
+                onRemoveFromContinueWatching: dismissContinueWatching,
+                onSetWatched: setWatched
+            )
+
+            if let hero = split.hero {
+                TVFeaturedHero(
+                    section: hero,
+                    focusRequest: homeFocusRequest,
+                    reclaimRequest: tvHeroFocusToken,
+                    isTopMenuFocused: isTopMenuFocused,
+                    onMoveUp: onTopMenuFocusRequest,
+                    onMoveDown: { tvFeedFocusToken += 1 },
+                    onSelect: { item in openHeroItem(item) }
+                )
+            }
+        }
+    }
+    #endif
+
     #if !os(tvOS)
     private func refreshHome() async {
         async let homeRefresh: Void = viewModel.loadSections()
@@ -460,6 +527,16 @@ struct HomeView: View {
                 sectionItem: item,
                 libraryId: libraryId
             )
+        )
+    }
+
+    /// A hero card's tap. `Route.card` sends a coming-soon title to its title
+    /// page — the request detail the web opens for the same card, whose
+    /// synthetic `ext:` id is not a catalog id — and every other card to the
+    /// item detail.
+    private func openHeroItem(_ item: SectionItem) {
+        router.navigate(
+            to: .card(destinationContentId: item.contentId, sectionItem: item)
         )
     }
 
