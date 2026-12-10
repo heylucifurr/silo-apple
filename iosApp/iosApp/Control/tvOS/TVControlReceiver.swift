@@ -323,12 +323,12 @@ final class TVControlReceiver {
         }
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
-        playerViewModel?.onSiloControlStateChange = nil
+        playerViewModel?.onWeFlixControlStateChange = nil
         playerViewModel = viewModel
         playerContentId = contentId
         playerHandoffGeneration = pendingPlayerHandoffGeneration
         pendingPlayerHandoffGeneration = nil
-        viewModel.onSiloControlStateChange = { [weak self] in
+        viewModel.onWeFlixControlStateChange = { [weak self] in
             self?.playerStateDidChange()
         }
         if let transition = remoteTransition,
@@ -346,7 +346,7 @@ final class TVControlReceiver {
     func unregisterPlayer(_ viewModel: PlayerViewModel) {
         guard playerViewModel == nil || playerViewModel === viewModel else { return }
         let endingGeneration = playerHandoffGeneration
-        playerViewModel?.onSiloControlStateChange = nil
+        playerViewModel?.onWeFlixControlStateChange = nil
         playerViewModel = nil
         playerContentId = nil
         playerHandoffGeneration = nil
@@ -979,7 +979,7 @@ final class TVControlReceiver {
     }
 
     private func nowPlayingSummary() -> WeFlixControlNowPlayingSummary {
-        let state = playerViewModel?.makeSiloControlPlaybackState(contentId: playerContentId)
+        let state = playerViewModel?.makeWeFlixControlPlaybackState(contentId: playerContentId)
         let identity = RemotePlaybackIdentityManager.shared.activeIdentity
         let startedByPhone = identity != nil && playerHandoffGeneration == identity?.generationID
         // Under a borrowed identity only its own name is right. Phones that
@@ -1061,7 +1061,7 @@ final class TVControlReceiver {
             readyTimeoutTask?.cancel()
             readyTimeoutTask = nil
             playerContentId = playback.contentId
-            player.replaceSiloControlPlayback(playback, titleHint: resolvedTitle)
+            player.replaceWeFlixControlPlayback(playback, titleHint: resolvedTitle)
             DiagnosticsCoordinator.recordBreadcrumb(
                 category: .playback, tag: "WeFlixControl",
                 message: "remote playback replaced in existing player" // i18n-ignore: sent to the phone, English (D44)
@@ -1116,7 +1116,7 @@ final class TVControlReceiver {
         }
 
         do {
-            try playerViewModel.applySiloControlCommand(command)
+            try playerViewModel.applyWeFlixControlCommand(command)
             broadcastState()
         } catch {
             sendError(code: "command_failed", message: error.localizedDescription, to: controller)
@@ -1179,7 +1179,7 @@ final class TVControlReceiver {
             isSwappingIdentityForHandoff = false
             clearRemoteTransition()
         }
-        playerViewModel?.onSiloControlStateChange = nil
+        playerViewModel?.onWeFlixControlStateChange = nil
         playerViewModel?.stopAndClose()
         playerViewModel = nil
         playerContentId = nil
@@ -1387,7 +1387,7 @@ final class TVControlReceiver {
             nowPlayingMetadata.track(contentId: nil)
             return idleState()
         }
-        var state = playerViewModel.makeSiloControlPlaybackState(contentId: playerContentId)
+        var state = playerViewModel.makeWeFlixControlPlaybackState(contentId: playerContentId)
         // Follows the live content ID, so an autoplayed next episode drops
         // the previous title's poster on its first tick.
         nowPlayingMetadata.track(contentId: state.contentId)

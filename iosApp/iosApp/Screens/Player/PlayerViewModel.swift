@@ -448,7 +448,7 @@ class PlayerViewModel {
     /// loaded, first frame rendered, play/pause, error) to connected phones
     /// immediately instead of waiting for the 500ms tick.
     @ObservationIgnored
-    var onSiloControlStateChange: (() -> Void)?
+    var onWeFlixControlStateChange: (() -> Void)?
 
     /// The content ID the player is currently loading or playing.
     var currentRemoteContentId: String? {
@@ -2183,7 +2183,7 @@ class PlayerViewModel {
                 break
             }
             syncIntroSkipPrompt()
-            onSiloControlStateChange?()
+            onWeFlixControlStateChange?()
         case .phase(let phase):
             sourceWatch.observe(phase)
             aetherPhase = phase
@@ -2199,7 +2199,7 @@ class PlayerViewModel {
             refreshPlaybackStats(force: true)
             syncIntroSkipPrompt()
             if isLoading != wasLoading {
-                onSiloControlStateChange?()
+                onWeFlixControlStateChange?()
             }
         case .playerTime(let playerSeconds):
             if playerSeconds.isFinite, playheadSample?.seconds != playerSeconds {
@@ -2568,7 +2568,7 @@ class PlayerViewModel {
             isPlaying: isPlaying,
             playbackRate: effectivePlaybackSpeed
         )
-        onSiloControlStateChange?()
+        onWeFlixControlStateChange?()
     }
 
     /// Aether may publish its first-frame flag synchronously while the server
@@ -6913,7 +6913,7 @@ class PlayerViewModel {
                 self.duration = session.durationSeconds ?? prepared.selectedVersion.duration ?? 0
                 self.currentTime = self.movieTime(for: session)
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: prepared.selectedVersion))
-                self.onSiloControlStateChange?()
+                self.onWeFlixControlStateChange?()
 
                 guard let streamRequest = await self.makeStreamRequest(
                     session: session,
@@ -7262,7 +7262,7 @@ class PlayerViewModel {
                     duration: 6
                 )
             }
-            onSiloControlStateChange?()
+            onWeFlixControlStateChange?()
         case .recovery:
             let logMessage = MediaLogRedactor.sanitize(diagnosticMessage)
             Self.logger.warning(
@@ -7280,7 +7280,7 @@ class PlayerViewModel {
                 tone: .warning,
                 duration: 6
             )
-            onSiloControlStateChange?()
+            onWeFlixControlStateChange?()
         case .reconnect:
             guard reconnectCycle.isActive else {
                 // The start was answered with a plan, so the reconnect is
@@ -7387,7 +7387,7 @@ class PlayerViewModel {
         errorIsRetryable = retryable
         isLoading = false
         isPlaying = false
-        onSiloControlStateChange?()
+        onWeFlixControlStateChange?()
     }
 
     @discardableResult
@@ -11964,7 +11964,7 @@ extension PlayerViewModel {
     /// its temporary profile alive. This uses the same session transition as
     /// Next Up rather than dismissing and presenting another player view.
     @MainActor
-    func replaceSiloControlPlayback(_ request: WeFlixControlPlaybackRequest, titleHint: String? = nil) {
+    func replaceWeFlixControlPlayback(_ request: WeFlixControlPlaybackRequest, titleHint: String? = nil) {
         guard !isDisposed, !isWatchPartyPlayback else { return }
         leaveShuffle()
         title = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -11982,11 +11982,11 @@ extension PlayerViewModel {
             resumePositionOverride: request.resumePosition,
             finalizeCurrentSession: true
         )
-        onSiloControlStateChange?()
+        onWeFlixControlStateChange?()
     }
 
     @MainActor
-    func applySiloControlCommand(_ command: WeFlixControlCommand) throws {
+    func applyWeFlixControlCommand(_ command: WeFlixControlCommand) throws {
         if isWatchPartyPlayback {
             switch command.name {
             case .play, .pause, .playPause:
@@ -12088,12 +12088,12 @@ extension PlayerViewModel {
     /// quality options) stay English in every language (D44): the phone
     /// shows them as received.
     @MainActor
-    func makeSiloControlPlaybackState(contentId: String?) -> WeFlixControlPlaybackState {
-        AppLanguage.inEnglish { siloControlPlaybackState(contentId: contentId) }
+    func makeWeFlixControlPlaybackState(contentId: String?) -> WeFlixControlPlaybackState {
+        AppLanguage.inEnglish { weFlixControlPlaybackState(contentId: contentId) }
     }
 
     @MainActor
-    private func siloControlPlaybackState(contentId: String?) -> WeFlixControlPlaybackState {
+    private func weFlixControlPlaybackState(contentId: String?) -> WeFlixControlPlaybackState {
         let liveContentId = lastLoadRequest?.contentId ?? contentId
         // Keep the outgoing timeline internally for its final progress save,
         // but don't publish it under a selection that hasn't been prepared.
@@ -12117,11 +12117,11 @@ extension PlayerViewModel {
             isBuffering: hasPreparedContent && isBuffering,
             currentTime: hasPreparedContent ? currentTime : 0,
             duration: hasPreparedContent ? duration : 0,
-            audioTracks: makeSiloControlTracks(audioTracks),
-            subtitleTracks: makeSiloControlTracks(subtitleTracks),
+            audioTracks: makeWeFlixControlTracks(audioTracks),
+            subtitleTracks: makeWeFlixControlTracks(subtitleTracks),
             selectedAudioTrackId: selectedAudioId,
             selectedSubtitleTrackId: selectedSubtitleId,
-            qualityOptions: hasQualityChoice ? qualityOptions.map(makeSiloControlOption) : [],
+            qualityOptions: hasQualityChoice ? qualityOptions.map(makeWeFlixControlOption) : [],
             activeQualityId: remoteActiveQualityId,
             isQualitySwitching: isQualitySwitching,
             playbackSpeed: effectivePlaybackSpeed,
@@ -12140,7 +12140,7 @@ extension PlayerViewModel {
         )
     }
 
-    private func makeSiloControlTracks(_ tracks: [PlayerTrack]) -> [WeFlixControlTrack] {
+    private func makeWeFlixControlTracks(_ tracks: [PlayerTrack]) -> [WeFlixControlTrack] {
         // Rows lead with the language, so the title also carries what tells
         // same-language tracks apart ("English (Commentary)"): remotes show
         // only the title.
@@ -12154,7 +12154,7 @@ extension PlayerViewModel {
         }
     }
 
-    private func makeSiloControlOption(_ option: ApplePlaybackQualityOption) -> WeFlixControlOption {
+    private func makeWeFlixControlOption(_ option: ApplePlaybackQualityOption) -> WeFlixControlOption {
         WeFlixControlOption(
             id: option.id,
             label: option.englishLabelWithBitrate,

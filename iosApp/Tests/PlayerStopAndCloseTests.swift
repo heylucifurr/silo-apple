@@ -126,7 +126,7 @@ final class PlayerStopAndCloseTests: XCTestCase {
         player.nextUpScreenVideoEnded = true
 
         XCTAssertFalse(player.isAwaitingFirstFrame)
-        let state = player.makeSiloControlPlaybackState(contentId: "ep-2")
+        let state = player.makeWeFlixControlPlaybackState(contentId: "ep-2")
         XCTAssertFalse(state.isLoading)
     }
 
@@ -138,18 +138,18 @@ final class PlayerStopAndCloseTests: XCTestCase {
         player.isPlaying = true
 
         var sawAwaitingInCallback = false
-        player.onSiloControlStateChange = {
+        player.onWeFlixControlStateChange = {
             sawAwaitingInCallback = player.isAwaitingFirstFrame
         }
 
-        player.replaceSiloControlPlayback(WeFlixControlPlaybackRequest(
+        player.replaceWeFlixControlPlayback(WeFlixControlPlaybackRequest(
             contentId: "same", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
             startFromBeginning: true, resumePosition: nil
         ))
 
         XCTAssertTrue(sawAwaitingInCallback, "same-item reload must stay awaiting first frame during synchronous callback")
         XCTAssertTrue(player.isAwaitingFirstFrame)
-        let state = player.makeSiloControlPlaybackState(contentId: "same")
+        let state = player.makeWeFlixControlPlaybackState(contentId: "same")
         XCTAssertTrue(state.isLoading)
         XCTAssertFalse(state.isPlaying)
     }
