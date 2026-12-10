@@ -29,7 +29,7 @@ struct TVPlayerErrorCard: View {
         VStack(spacing: 18) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 52, weight: .semibold))
-                .foregroundStyle(Color.siloWarning)
+                .foregroundStyle(Color.weFlixWarning)
                 .accessibilityHidden(true)
                 .layoutPriority(1)
 
@@ -43,7 +43,7 @@ struct TVPlayerErrorCard: View {
             // The message takes whatever height the screen leaves, and only
             // past that does it give way, so the pills always stay on screen.
             Text(message)
-                .font(.siloBody)
+                .font(.weFlixBody)
                 .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
 
@@ -71,7 +71,7 @@ struct TVPlayerErrorCard: View {
         .padding(.horizontal, 64)
         .padding(.vertical, 52)
         .frame(width: 960)
-        .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .weFlixPlayerGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(Color.white.opacity(0.18), lineWidth: 1)

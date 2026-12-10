@@ -104,7 +104,7 @@ struct CollectionPinActionBar: View {
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(model.isPinnedOnHome ? Color.black : Color.siloOnSurface)
+                    .foregroundStyle(model.isPinnedOnHome ? Color.black : Color.weFlixOnSurface)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(
@@ -178,7 +178,7 @@ struct CollectionPinActionBar: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.siloOnSurface)
+                        .foregroundStyle(Color.weFlixOnSurface)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Color.white.opacity(0.12)))
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
@@ -199,7 +199,7 @@ struct CollectionPinActionBar: View {
                         Image(systemName: "exclamationmark.triangle")
                     }
                     .font(.caption)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
                     .lineLimit(2)
 
                     Button(.commonRetry) {
@@ -310,7 +310,7 @@ struct CollectionPinActionBar: View {
                         Image(systemName: "exclamationmark.triangle")
                     }
                     .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
                     .lineLimit(2)
 
                     Button(.commonRetry) {
@@ -380,7 +380,7 @@ struct IOSAddToCollectionSheet: View {
                             if let error = model.errorMessage {
                                 Label(error, systemImage: "exclamationmark.triangle")
                                     .font(.footnote)
-                                    .foregroundStyle(Color.siloSecondaryText)
+                                    .foregroundStyle(Color.weFlixSecondaryText)
                             }
                             if needsRetry {
                                 HStack(spacing: 16) {
@@ -395,7 +395,7 @@ struct IOSAddToCollectionSheet: View {
                                             model.abandonUncertainCreations()
                                         }
                                         .font(.subheadline)
-                                        .foregroundStyle(Color.siloSecondaryText)
+                                        .foregroundStyle(Color.weFlixSecondaryText)
                                         .disabled(isFinishing || model.hasPendingMutations || model.isLoading)
                                     }
                                 }
@@ -417,7 +417,7 @@ struct IOSAddToCollectionSheet: View {
                             if model.hasLoaded {
                                 Text(.collectionsAddToEmptyBody)
                                     .font(.subheadline)
-                                    .foregroundStyle(Color.siloSecondaryText)
+                                    .foregroundStyle(Color.weFlixSecondaryText)
                             } else {
                                 Button(.commonRetry) {
                                     Task { await model.load() }
@@ -436,10 +436,10 @@ struct IOSAddToCollectionSheet: View {
                                     }
                                 }()
                                 let iconColor: Color = {
-                                    if isUnconfirmed { return .siloSecondaryText }
+                                    if isUnconfirmed { return .weFlixSecondaryText }
                                     switch entry.containsItem {
                                     case true?: return .green
-                                    case false?: return .siloSecondaryText
+                                    case false?: return .weFlixSecondaryText
                                     case nil: return .accentColor
                                     }
                                 }()
@@ -455,11 +455,11 @@ struct IOSAddToCollectionSheet: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(verbatim: entry.collection.name)
                                                 .font(.body.weight(.medium))
-                                                .foregroundStyle(Color.siloOnSurface)
+                                                .foregroundStyle(Color.weFlixOnSurface)
                                             if let count = entry.itemCount {
                                                 Text(.collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)))
                                                     .font(.caption)
-                                                    .foregroundStyle(Color.siloSecondaryText)
+                                                    .foregroundStyle(Color.weFlixSecondaryText)
                                             }
                                         }
 
@@ -496,7 +496,7 @@ struct IOSAddToCollectionSheet: View {
             #if os(macOS)
             .settingsListChrome()
             #else
-            .siloGroupedListStyle()
+            .weFlixGroupedListStyle()
             #endif
             .navigationTitle(Text(.collectionsAddToTitle))
             #if os(iOS)

@@ -772,9 +772,9 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let eyebrow, !eyebrow.isEmpty {
                     Text(eyebrow.uppercased(with: locale))
-                        .siloScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
+                        .weFlixScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
                         .tracking(1.2)
-                        .foregroundStyle(Color.siloOnSurface.opacity(0.7))
+                        .foregroundStyle(Color.weFlixOnSurface.opacity(0.7))
                 }
 
                 titleBlock(textAlignment: .leading, logoHeight: 96)

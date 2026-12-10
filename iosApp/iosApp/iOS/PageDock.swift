@@ -159,7 +159,7 @@ private struct FloatingPageDock<Model: PageDockModel>: ViewModifier {
                         PageDock(model: model)
                             .background(alignment: .bottom) {
                                 LinearGradient(
-                                    colors: [.clear, Color.siloPageCanvas.opacity(0.92)],
+                                    colors: [.clear, Color.weFlixPageCanvas.opacity(0.92)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )

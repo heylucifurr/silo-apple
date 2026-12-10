@@ -176,7 +176,7 @@ struct TVRootHeroBackdrop: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.siloBackground
+            Color.weFlixBackground
 
             tintBackground
 

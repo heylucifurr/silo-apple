@@ -331,8 +331,8 @@ struct SubtitleSettingsView: View {
                     }
                 )
             )
-            .foregroundStyle(Color.siloOnSurface)
-            .tint(.siloSwitchOn)
+            .foregroundStyle(Color.weFlixOnSurface)
+            .tint(.weFlixSwitchOn)
 
             ForEach(SubtitleDynamicRange.allCases) { range in
                 PercentField(
@@ -344,11 +344,11 @@ struct SubtitleSettingsView: View {
                     previewRange = range
                     viewModel.updateSubtitleBrightness { $0[range] = newValue }
                 }
-                .foregroundStyle(Color.siloOnSurface)
+                .foregroundStyle(Color.weFlixOnSurface)
             }
         } header: {
             Text(.settingsSubtitlesBrightness)
-                .foregroundStyle(Color.siloSecondaryText)
+                .foregroundStyle(Color.weFlixSecondaryText)
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if viewModel.subtitleMatchesSystemAppearance {
@@ -360,9 +360,9 @@ struct SubtitleSettingsView: View {
                 }
                 Text(.settingsSubtitlesBrightnessFooter)
             }
-            .foregroundStyle(Color.siloSecondaryText)
+            .foregroundStyle(Color.weFlixSecondaryText)
         }
-        .listRowBackground(Color.siloGroupedCell)
+        .listRowBackground(Color.weFlixGroupedCell)
         .disabled(manualEditingDisabled)
         .opacity(manualEditingDisabled ? 0.45 : 1)
     }

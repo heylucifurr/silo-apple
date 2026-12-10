@@ -51,7 +51,7 @@ struct IOSAddRowSheet: View {
             #if os(macOS)
             .settingsListChrome()
             #else
-            .siloGroupedListStyle()
+            .weFlixGroupedListStyle()
             #endif
             .scrollDismissesKeyboard(.interactively)
             #if os(iOS)
@@ -64,7 +64,7 @@ struct IOSAddRowSheet: View {
             .searchable(text: $searchText, prompt: Text(.homeAddRowSearchPrompt))
             #endif
             .navigationTitle(Text(.homeCustomizeAddRow))
-            .siloNavigationTitleDisplayMode(.inline)
+            .weFlixNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(.commonCancel) { dismiss() }
@@ -450,11 +450,11 @@ private struct IOSConfigureRecipeRowView: View {
         #if os(macOS)
         .settingsListChrome()
         #else
-        .siloGroupedListStyle()
+        .weFlixGroupedListStyle()
         #endif
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(entry.title)
-        .siloNavigationTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(.profilesAdd) {
@@ -489,12 +489,12 @@ private struct IOSConfigureRecipeRowView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: effectiveTitle)
                         .font(.headline)
-                        .foregroundStyle(Color.siloOnSurface)
+                        .foregroundStyle(Color.weFlixOnSurface)
                         .lineLimit(2)
 
                     Text(verbatim: activeDescription)
                         .font(.footnote)
-                        .foregroundStyle(Color.siloSecondaryText)
+                        .foregroundStyle(Color.weFlixSecondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -503,11 +503,11 @@ private struct IOSConfigureRecipeRowView: View {
             if alreadyOnPage {
                 Label(.homeAddRowAlreadyOnPageNote(pageLabel), systemImage: "info.circle")
                     .font(.footnote)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
             } else if hiddenOnPage {
                 Label(.homeAddRowHiddenOnPageNote(pageLabel), systemImage: "eye")
                     .font(.footnote)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
             }
         }
     }
@@ -546,18 +546,18 @@ private struct IOSConfigureRecipeRowView: View {
                             if let symbol = AddRowCatalog.presetSymbol(for: preset.key) {
                                 Image(systemName: symbol)
                                     .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(isSelected ? Color.siloPrimary : Color.siloSecondaryText)
+                                    .foregroundStyle(isSelected ? Color.weFlixPrimary : Color.weFlixSecondaryText)
                                     .frame(width: 22)
                             }
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(preset.displayName)
                                     .font(.body)
-                                    .foregroundStyle(Color.siloOnSurface)
+                                    .foregroundStyle(Color.weFlixOnSurface)
                                 if !preset.descriptionShort.isEmpty {
                                     Text(preset.descriptionShort)
                                         .font(.caption)
-                                        .foregroundStyle(Color.siloSecondaryText)
+                                        .foregroundStyle(Color.weFlixSecondaryText)
                                         .lineLimit(2)
                                 }
                             }
@@ -567,7 +567,7 @@ private struct IOSConfigureRecipeRowView: View {
                             if isSelected {
                                 Image(systemName: "checkmark")
                                     .font(.body.weight(.semibold))
-                                    .foregroundStyle(Color.siloPrimary)
+                                    .foregroundStyle(Color.weFlixPrimary)
                             }
                         }
                         .contentShape(Rectangle())
@@ -701,7 +701,7 @@ private struct IOSConfigureRecipeRowView: View {
                             genreFilter = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                         }
                         .buttonStyle(.plain)
                     }
@@ -716,7 +716,7 @@ private struct IOSConfigureRecipeRowView: View {
             if !isSpotlightEraPreset {
                 Section(.homeAddRowSectionSpotlight) {
                     Toggle(.homeAddRowRotateAutomatically, isOn: $autoRotate)
-                        .tint(Color.siloSwitchOn)
+                        .tint(Color.weFlixSwitchOn)
 
                     if autoRotate {
                         Picker(.homeAddRowHowOften, selection: $rotationCadence) {
@@ -738,7 +738,7 @@ private struct IOSConfigureRecipeRowView: View {
                     } label: {
                         LabeledContent {
                             Text(verbatim: seasonalSummaryText)
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                         } label: {
                             Text(.homeAddRowHolidays)
                         }
@@ -782,7 +782,7 @@ private struct IOSConfigureRecipeRowView: View {
         } label: {
             LabeledContent {
                 Text(verbatim: libraryFilterSummary)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
                     .lineLimit(1)
             } label: {
                 Text(.homeAddRowFromLibraries)
@@ -819,7 +819,7 @@ private struct IOSConfigureRecipeRowView: View {
                         titleFollowsVariant = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Color.siloSecondaryText)
+                            .foregroundStyle(Color.weFlixSecondaryText)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(.homeAddRowA11YClearRowName)
@@ -846,7 +846,7 @@ private struct IOSConfigureRecipeRowView: View {
 
             if editor.scope == .home {
                 Toggle(.homeAddRowHeroBanner, isOn: $isHeroBanner)
-                    .tint(Color.siloSwitchOn)
+                    .tint(Color.weFlixSwitchOn)
             }
         } header: {
             Text(.homeAddRowSectionDisplay)
@@ -933,7 +933,7 @@ private struct IOSCollectionPickerView: View {
                         HStack(spacing: 10) {
                             Label(error, systemImage: "exclamationmark.triangle")
                                 .font(.footnote)
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                             Spacer()
                             Button(.commonRetry) {
                                 Task { await editor.loadPickerCatalogIfNeeded(force: true) }
@@ -996,7 +996,7 @@ private struct IOSCollectionPickerView: View {
         #if os(macOS)
         .settingsListChrome()
         #else
-        .siloGroupedListStyle()
+        .weFlixGroupedListStyle()
         #endif
         .scrollDismissesKeyboard(.interactively)
         #if os(iOS)
@@ -1009,7 +1009,7 @@ private struct IOSCollectionPickerView: View {
         .searchable(text: $searchText, prompt: Text(.homeAddRowSearchCollectionsPrompt))
         #endif
         .navigationTitle(Text(.homeAddRowACollectionTitle))
-        .siloNavigationTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
     }
 }
 
@@ -1117,11 +1117,11 @@ private struct IOSConfigureCollectionRowView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(effectiveTitle)
                             .font(.headline)
-                            .foregroundStyle(Color.siloOnSurface)
+                            .foregroundStyle(Color.weFlixOnSurface)
                             .lineLimit(2)
                         Text(collection.subtitle)
                             .font(.footnote)
-                            .foregroundStyle(Color.siloSecondaryText)
+                            .foregroundStyle(Color.weFlixSecondaryText)
                     }
                 }
                 .padding(.vertical, 4)
@@ -1129,7 +1129,7 @@ private struct IOSConfigureCollectionRowView: View {
                 if isAlreadyPinned {
                     Label(.homeAddRowAlreadyPinnedNote(pageLabel), systemImage: "info.circle")
                         .font(.footnote)
-                        .foregroundStyle(Color.siloSecondaryText)
+                        .foregroundStyle(Color.weFlixSecondaryText)
                 }
             }
 
@@ -1141,7 +1141,7 @@ private struct IOSConfigureCollectionRowView: View {
                             rowName = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1159,7 +1159,7 @@ private struct IOSConfigureCollectionRowView: View {
 
                 if editor.scope == .home {
                     Toggle(.homeAddRowHeroBanner, isOn: $isHeroBanner)
-                        .tint(Color.siloSwitchOn)
+                        .tint(Color.weFlixSwitchOn)
                 }
             } header: {
                 Text(.homeAddRowSectionDisplay)
@@ -1172,11 +1172,11 @@ private struct IOSConfigureCollectionRowView: View {
         #if os(macOS)
         .settingsListChrome()
         #else
-        .siloGroupedListStyle()
+        .weFlixGroupedListStyle()
         #endif
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(Text(.homeAddRowCollectionRowTitle))
-        .siloNavigationTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(.profilesAdd) {
@@ -1255,7 +1255,7 @@ private struct IOSCollectionPostersBuilderView: View {
                                 rowName = ""
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(Color.siloSecondaryText)
+                                    .foregroundStyle(Color.weFlixSecondaryText)
                             }
                             .buttonStyle(.plain)
                         }
@@ -1279,7 +1279,7 @@ private struct IOSCollectionPostersBuilderView: View {
                                 LocaleFormat.integer(maxCollections, locale: locale)
                             ))
                                 .font(.caption)
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                         }
                     } footer: {
                         Text(.homeAddRowSelectedReorderFooter)
@@ -1331,7 +1331,7 @@ private struct IOSCollectionPostersBuilderView: View {
                         HStack(spacing: 10) {
                             Label(error, systemImage: "exclamationmark.triangle")
                                 .font(.footnote)
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                             Spacer()
                             Button(.commonRetry) {
                                 Task { await editor.loadPickerCatalogIfNeeded(force: true) }
@@ -1382,7 +1382,7 @@ private struct IOSCollectionPostersBuilderView: View {
         #if os(macOS)
         .settingsListChrome()
         #else
-        .siloGroupedListStyle()
+        .weFlixGroupedListStyle()
         #endif
         .scrollDismissesKeyboard(.interactively)
         #if os(iOS)
@@ -1395,7 +1395,7 @@ private struct IOSCollectionPostersBuilderView: View {
         .searchable(text: $searchText, prompt: Text(.homeAddRowSearchCollectionsPrompt))
         #endif
         .navigationTitle(Text(.homeAddRowRowOfCollectionsTitle))
-        .siloNavigationTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(.profilesAdd) {
@@ -1443,12 +1443,12 @@ private struct IOSCollectionPostersBuilderView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(info.title)
                     .font(.body)
-                    .foregroundStyle(Color.siloOnSurface)
+                    .foregroundStyle(Color.weFlixOnSurface)
                     .lineLimit(1)
                 if let subtitle = info.subtitle {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(Color.siloSecondaryText)
+                        .foregroundStyle(Color.weFlixSecondaryText)
                         .lineLimit(1)
                 }
             }
@@ -1470,7 +1470,7 @@ private struct IOSCollectionPostersBuilderView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(index > 0 ? Color.siloOnSurface : Color.siloSecondaryText.opacity(0.35))
+                    .foregroundStyle(index > 0 ? Color.weFlixOnSurface : Color.weFlixSecondaryText.opacity(0.35))
                     .disabled(index == 0)
 
                     Button {
@@ -1486,7 +1486,7 @@ private struct IOSCollectionPostersBuilderView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(index < selectedRefs.count - 1 ? Color.siloOnSurface : Color.siloSecondaryText.opacity(0.35))
+                    .foregroundStyle(index < selectedRefs.count - 1 ? Color.weFlixOnSurface : Color.weFlixSecondaryText.opacity(0.35))
                     .disabled(index >= selectedRefs.count - 1)
                 }
             }
@@ -1525,12 +1525,12 @@ private struct IOSCollectionPostersBuilderView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.body)
-                        .foregroundStyle(Color.siloOnSurface)
+                        .foregroundStyle(Color.weFlixOnSurface)
                         .lineLimit(1)
                     if let subtitle {
                         Text(subtitle)
                             .font(.caption)
-                            .foregroundStyle(Color.siloSecondaryText)
+                            .foregroundStyle(Color.weFlixSecondaryText)
                             .lineLimit(1)
                     }
                 }
@@ -1539,7 +1539,7 @@ private struct IOSCollectionPostersBuilderView: View {
 
                 Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(isChosen ? Color.siloPrimary : Color.siloSecondaryText.opacity(0.5))
+                    .foregroundStyle(isChosen ? Color.weFlixPrimary : Color.weFlixSecondaryText.opacity(0.5))
             }
             .contentShape(Rectangle())
         }
@@ -1565,12 +1565,12 @@ private struct IOSLibraryFilterPickerView: View {
                 } label: {
                     HStack {
                         Text(.homeAddRowAllLibraries)
-                            .foregroundStyle(Color.siloOnSurface)
+                            .foregroundStyle(Color.weFlixOnSurface)
                         Spacer()
                         if selectedIds.isEmpty {
                             Image(systemName: "checkmark")
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(Color.siloPrimary)
+                                .foregroundStyle(Color.weFlixPrimary)
                         }
                     }
                     .contentShape(Rectangle())
@@ -1591,15 +1591,15 @@ private struct IOSLibraryFilterPickerView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: symbol(for: library))
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                                 .frame(width: 22)
                             Text(verbatim: library.name)
-                                .foregroundStyle(Color.siloOnSurface)
+                                .foregroundStyle(Color.weFlixOnSurface)
                             Spacer()
                             if isSelected {
                                 Image(systemName: "checkmark")
                                     .font(.body.weight(.semibold))
-                                    .foregroundStyle(Color.siloPrimary)
+                                    .foregroundStyle(Color.weFlixPrimary)
                             }
                         }
                         .contentShape(Rectangle())
@@ -1611,10 +1611,10 @@ private struct IOSLibraryFilterPickerView: View {
         #if os(macOS)
         .settingsListChrome()
         #else
-        .siloGroupedListStyle()
+        .weFlixGroupedListStyle()
         #endif
         .navigationTitle(Text(.libraryLibraries))
-        .siloNavigationTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: hapticCount)
         #endif
@@ -1646,15 +1646,15 @@ private struct IOSSeasonalThemesPickerView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: theme.symbol)
-                                .foregroundStyle(Color.siloSecondaryText)
+                                .foregroundStyle(Color.weFlixSecondaryText)
                                 .frame(width: 22)
                             Text(theme.title)
-                                .foregroundStyle(Color.siloOnSurface)
+                                .foregroundStyle(Color.weFlixOnSurface)
                             Spacer()
                             if isSelected {
                                 Image(systemName: "checkmark")
                                     .font(.body.weight(.semibold))
-                                    .foregroundStyle(Color.siloPrimary)
+                                    .foregroundStyle(Color.weFlixPrimary)
                             }
                         }
                         .contentShape(Rectangle())
@@ -1668,10 +1668,10 @@ private struct IOSSeasonalThemesPickerView: View {
         #if os(macOS)
         .settingsListChrome()
         #else
-        .siloGroupedListStyle()
+        .weFlixGroupedListStyle()
         #endif
         .navigationTitle(Text(.homeAddRowHolidays))
-        .siloNavigationTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: hapticCount)
         #endif
@@ -1693,12 +1693,12 @@ private struct AddRowCatalogCell: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body)
-                    .foregroundStyle(Color.siloOnSurface)
+                    .foregroundStyle(Color.weFlixOnSurface)
                     .lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.footnote)
-                        .foregroundStyle(Color.siloSecondaryText)
+                        .foregroundStyle(Color.weFlixSecondaryText)
                         .lineLimit(2)
                 }
             }
@@ -1708,7 +1708,7 @@ private struct AddRowCatalogCell: View {
             if let trailingValue {
                 Text(trailingValue)
                     .font(.footnote)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
                     .lineLimit(1)
             }
         }
@@ -1726,7 +1726,7 @@ private struct AddRowIconTile: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(
-                Color.siloIconTile,
+                Color.weFlixIconTile,
                 in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
             )
             .accessibilityHidden(true)
@@ -1752,12 +1752,12 @@ private struct CollectionListRowLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body)
-                    .foregroundStyle(Color.siloOnSurface)
+                    .foregroundStyle(Color.weFlixOnSurface)
                     .lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.footnote)
-                        .foregroundStyle(Color.siloSecondaryText)
+                        .foregroundStyle(Color.weFlixSecondaryText)
                         .lineLimit(1)
                 }
             }
@@ -1767,7 +1767,7 @@ private struct CollectionListRowLabel: View {
             if let badge {
                 Text(badge)
                     .font(.footnote)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
                     .lineLimit(1)
             }
         }
@@ -1800,7 +1800,7 @@ private struct CollectionMiniPoster: View {
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.siloIconTile)
+                    .fill(Color.weFlixIconTile)
                 Image(systemName: "square.stack.fill")
                     .font(.system(size: width * 0.42, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.8))

@@ -6,7 +6,7 @@ struct EpisodeRangeTag: View {
     let text: String
     var font: Font = .caption.weight(.medium)
     /// Nil inherits the surrounding style (the tvOS card's focus colors).
-    var color: Color? = .siloSecondaryText
+    var color: Color? = .weFlixSecondaryText
 
     @ViewBuilder
     var body: some View {

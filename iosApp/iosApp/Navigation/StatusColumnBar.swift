@@ -143,7 +143,7 @@ struct StatusColumnBar: View {
                 }
                 .padding(.vertical, Self.pillVerticalPadding)
                 .frame(width: Self.pillWidth)
-                .siloGlass(in: Capsule())
+                .weFlixGlass(in: Capsule())
                 .animation(.snappy(duration: 0.25), value: selection)
             }
             .padding(.bottom, Self.bottomMargin)
@@ -159,9 +159,9 @@ struct StatusColumnBar: View {
     private var edgeScrim: some View {
         LinearGradient(
             stops: [
-                .init(color: Color.siloPageCanvas.opacity(0.0), location: 0.0),
-                .init(color: Color.siloPageCanvas.opacity(0.42), location: 0.45),
-                .init(color: Color.siloPageCanvas.opacity(0.78), location: 1.0)
+                .init(color: Color.weFlixPageCanvas.opacity(0.0), location: 0.0),
+                .init(color: Color.weFlixPageCanvas.opacity(0.42), location: 0.45),
+                .init(color: Color.weFlixPageCanvas.opacity(0.78), location: 1.0)
             ],
             startPoint: layout.edge == .trailing ? .leading : .trailing,
             endPoint: layout.edge == .trailing ? .trailing : .leading
@@ -211,7 +211,7 @@ struct StatusColumnBar: View {
     private func itemLabel(systemImage: String, isSelected: Bool) -> some View {
         Image(systemName: systemImage)
             .font(.system(size: 19, weight: .semibold))
-            .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloOnSurface.opacity(0.72))
+            .foregroundStyle(isSelected ? Color.weFlixOnSurface : Color.weFlixOnSurface.opacity(0.72))
             .frame(width: Self.pillWidth - 8, height: Self.itemHeight - 6)
             .background {
                 if isSelected {

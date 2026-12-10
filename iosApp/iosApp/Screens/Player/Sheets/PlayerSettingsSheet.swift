@@ -386,7 +386,7 @@ struct PlayerSettingsSheet: View {
                 )) {
                     Text(.playerSubtitlesOnlyOnThisDevice)
                 }
-                .tint(.siloSwitchOn)
+                .tint(.weFlixSwitchOn)
                 .disabled(matchesSystem)
             } footer: {
                 Text(matchesSystem

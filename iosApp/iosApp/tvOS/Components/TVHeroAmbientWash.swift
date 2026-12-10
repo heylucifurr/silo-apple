@@ -143,7 +143,7 @@ enum TVHeroAmbientRenderer {
         let corners: [(rgb: SIMD3<Float>, center: CGPoint)]
 
         init(tints: HeroBackdropPalette.Tints, includesTopTrailing: Bool) {
-            background = Self.components(Color.siloBackground)
+            background = Self.components(Color.weFlixBackground)
             corners = TVBackdropCornerWash.layers(tints.corners, includesTopTrailing: includesTopTrailing).map {
                 (Self.components($0.color), CGPoint(x: $0.center.x, y: $0.center.y))
             }
