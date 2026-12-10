@@ -2328,6 +2328,9 @@ private struct MacRootPageTopInset: ViewModifier {
 
 enum MainTabDestinationID: Hashable {
     case app(AppTab)
+    /// A media-type root the primary menu authored (`Movies`, `Series`,
+    /// audiobooks): the libraries of that type, with the media-type selector.
+    case libraryCategory(PrimaryMenuBuiltin)
     /// A Mac sidebar library row.
     case library(Int)
 }
@@ -2355,6 +2358,17 @@ struct MainTabDestination: Identifiable, Equatable {
             selectedIcon: selectedIcon
         )
     }
+
+    /// A media-type root from the primary menu. It carries the bundled
+    /// artwork for its type, so the bar reads Movies and Series apart.
+    static func libraryCategory(_ category: PrimaryMenuBuiltin) -> MainTabDestination {
+        .init(
+            id: .libraryCategory(category),
+            title: category.title,
+            icon: category.navigationIcon,
+            selectedIcon: category.navigationIcon
+        )
+    }
 }
 
 /// The iPhone, iPad and Mac roots, in a fixed order that matches the Android
@@ -2379,8 +2393,12 @@ func resolvedRequestedMainTabDestination(
     if requestedTab == .libraries,
        !visibleDestinations.contains(where: { $0.id == .app(.libraries) }),
        let libraryRoot = visibleDestinations.first(where: {
-           if case .library = $0.id { return true }
-           return false
+           switch $0.id {
+           case .libraryCategory, .library:
+               return true
+           case .app:
+               return false
+           }
        }) {
         return libraryRoot.id
     }
@@ -2478,6 +2496,7 @@ struct MainTabView: View {
     /// Links each card's artwork to the detail it opens.
     @Namespace private var detailZoomNamespace
     #endif
+    @State private var uiCustomization = UICustomizationPreferences.shared
     /// The local audiobook opt-in; it hides audiobook libraries.
     @State private var navPrefs = AppNavPreferences.shared
     @State private var serverRegistry = ServerRegistry.shared
@@ -2605,6 +2624,12 @@ struct MainTabView: View {
         }
         .task { openRequestedSearch() }
         #endif
+        .onChange(of: uiCustomization.primaryMenu) { _, _ in
+            selectedDestinationID = resolvedVisibleMainTabDestination(
+                selectedDestinationID,
+                visibleDestinations: visibleDestinations
+            )
+        }
         .onChange(of: navPrefs.showAudiobooks) { _, _ in
             selectedDestinationID = resolvedVisibleMainTabDestination(
                 selectedDestinationID,
@@ -2832,8 +2857,33 @@ struct MainTabView: View {
     }
     #endif
 
+    /// The roots every shell shows: the profile's primary menu, projected for
+    /// this platform, plus the capability-driven rows the menu does not carry.
     private var projectedDestinations: [MainTabDestination] {
-        mainTabDestinations(downloadsEnabled: DownloadManager.shared.downloadsEnabled)
+        var destinations = projectedMainTabDestinations(
+            primaryMenu: uiCustomization.primaryMenu,
+            availableLibraries: librarySnapshot.availableLibraries(
+                for: currentLibraryAuthority
+            ),
+            showAudiobooks: navPrefs.showAudiobooks
+        )
+        #if os(iOS)
+        // The phone's tab bar trades Downloads for Requests. Downloads opens as
+        // a pushed page from the profile menu instead (`Route.downloads`), which
+        // is also where the `weflix://downloads` deep link goes.
+        if RequestsFeatureStore.shared.isEnabled,
+           !destinations.contains(where: { $0.id == .app(.requests) }) {
+            destinations.append(.app(.requests))
+        }
+        #else
+        // Mac and TV keep Downloads where it is; the Mac sidebar adds its own
+        // Requests row.
+        if DownloadManager.shared.downloadsEnabled,
+           !destinations.contains(where: { $0.id == .app(.downloads) }) {
+            destinations.append(.app(.downloads))
+        }
+        #endif
+        return destinations
     }
 
     private var currentLibraryAuthority: MainTabLibraryAuthority? {
@@ -3239,6 +3289,12 @@ struct MainTabView: View {
         switch destination.id {
         case .app(let tab):
             tabContent(for: tab)
+        case .libraryCategory(let category):
+            LibrariesTabView(
+                category: category,
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries
+            )
         case .library(let libraryId):
             LibrariesTabView(
                 fixedLibraryId: libraryId,

@@ -17,8 +17,9 @@ enum LibraryMediaCategory: CaseIterable {
 
     var navigationIcon: String {
         switch self {
-        case .movies: return "film.stack"
-        case .series: return "tv"
+        // Bundled artwork, not SF Symbols: `menuIcon(_:)` draws these.
+        case .movies: return MenuIconAsset.movies
+        case .series: return MenuIconAsset.shows
         case .audiobooks: return "book.closed"
         }
     }
@@ -37,7 +38,8 @@ private func sharesMediaCategory(_ lhs: Library, _ rhs: Library) -> Bool {
 func visibleLibrariesForRoot(
     _ libraries: [Library],
     fixedLibraryId: Int?,
-    showAudiobooks: Bool
+    showAudiobooks: Bool,
+    category: PrimaryMenuBuiltin? = nil
 ) -> [Library] {
     if let fixedLibraryId {
         // A direct library root still requires the exact library to be
@@ -50,6 +52,13 @@ func visibleLibrariesForRoot(
             $0.id == fixed.id || sharesMediaCategory(fixed, $0)
         }
     }
+    // A media-type root the primary menu authored shows that type's libraries,
+    // which is how Movies and TV Shows become their own tab-bar entries.
+    if let category {
+        return libraries.filter {
+            libraryMatchesPrimaryMenuCategory($0, category: category)
+        }
+    }
     return libraries.filter { showAudiobooks || !$0.isAudiobookLibrary }
 }
 
@@ -58,12 +67,14 @@ func resolvedLibraryIdForRoot(
     fixedLibraryId: Int?,
     showAudiobooks: Bool,
     storedLibraryId: Int,
-    currentSelectionId: Int? = nil
+    currentSelectionId: Int? = nil,
+    category: PrimaryMenuBuiltin? = nil
 ) -> Int? {
     let visible = visibleLibrariesForRoot(
         libraries,
         fixedLibraryId: fixedLibraryId,
-        showAudiobooks: showAudiobooks
+        showAudiobooks: showAudiobooks,
+        category: category
     )
     if let fixedLibraryId {
         // Keep an in-session switch to a sibling library, but always land on
@@ -83,16 +94,31 @@ func resolvedLibraryIdForRoot(
 
 private func libraryRootScopeID(
     fixedLibraryId: Int?,
-    authority: MainTabLibraryAuthority?
+    authority: MainTabLibraryAuthority?,
+    category: PrimaryMenuBuiltin? = nil
 ) -> String {
-    let destination = fixedLibraryId.map { "library:\($0)" } ?? "all"
+    let destination: String
+    if let fixedLibraryId {
+        destination = "library:\(fixedLibraryId)"
+    } else if let category {
+        destination = "category:\(category.rawValue)"
+    } else {
+        destination = "all"
+    }
     return "\(authority?.serverId ?? "none"):\(authority?.profileId ?? "none"):\(destination)"
 }
 
 /// Where the Libraries tab remembers its library. A direct library root
-/// (a Mac sidebar row) has no key: its destination already fixes the ID.
-func librarySelectionStorageKey(fixedLibraryId: Int?) -> String? {
-    fixedLibraryId == nil ? "librariesTabSelectedLibraryId" : nil
+/// (a Mac sidebar row) has no key: its destination already fixes the ID. A
+/// media-type root remembers its own choice, so Movies and Series do not
+/// share one.
+func librarySelectionStorageKey(
+    fixedLibraryId: Int?,
+    category: PrimaryMenuBuiltin? = nil
+) -> String? {
+    guard fixedLibraryId == nil else { return nil }
+    guard let category else { return "librariesTabSelectedLibraryId" }
+    return "librariesTabSelectedLibraryId.category.\(category.rawValue)"
 }
 
 func storedLibrarySelectionId(
@@ -100,12 +126,27 @@ func storedLibrarySelectionId(
     defaults: UserDefaults = .standard
 ) -> Int {
     guard let storageKey else { return 0 }
-    return defaults.integer(forKey: storageKey)
+    if defaults.object(forKey: storageKey) != nil {
+        return defaults.integer(forKey: storageKey)
+    }
+    // Seed a new category-scoped choice from the legacy aggregate selection,
+    // so an upgrade keeps the library the person last had open.
+    return defaults.integer(forKey: "librariesTabSelectedLibraryId")
 }
 
-/// A mixed library shows the Movies/Series selector's choice.
-func mixedLibraryVideoScope(libraryType: String, selection: LibraryVideoScope) -> LibraryVideoScope? {
-    WeFlixMediaType.isMixedLibrary(libraryType) ? selection : nil
+/// A mixed library shows the Movies/Series selector's choice, defaulted to the
+/// media type of the root it was opened from.
+func mixedLibraryVideoScope(
+    libraryType: String,
+    selection: LibraryVideoScope,
+    category: PrimaryMenuBuiltin? = nil
+) -> LibraryVideoScope? {
+    guard WeFlixMediaType.isMixedLibrary(libraryType) else { return nil }
+    switch category {
+    case .movies: return .movie
+    case .series: return .series
+    default: return selection
+    }
 }
 
 struct LibraryVideoScopePicker: View {
@@ -131,6 +172,9 @@ struct LibraryVideoScopePicker: View {
 /// top bar — library selector on the left, search/saved/profile actions
 /// on the right.
 struct LibrariesTabView: View {
+    /// A media-type root the primary menu authored, which scopes the page to
+    /// that type's libraries.
+    let category: PrimaryMenuBuiltin?
     let fixedLibraryId: Int?
     let libraryAuthority: MainTabLibraryAuthority?
     let onLibrariesLoaded: ((MainTabLibraryAuthority?, [Library]) -> Void)?
@@ -197,14 +241,19 @@ struct LibrariesTabView: View {
     #endif
 
     init(
+        category: PrimaryMenuBuiltin? = nil,
         fixedLibraryId: Int? = nil,
         libraryAuthority: MainTabLibraryAuthority? = nil,
         onLibrariesLoaded: ((MainTabLibraryAuthority?, [Library]) -> Void)? = nil
     ) {
+        self.category = category
         self.fixedLibraryId = fixedLibraryId
         self.libraryAuthority = libraryAuthority
         self.onLibrariesLoaded = onLibrariesLoaded
-        let storageKey = librarySelectionStorageKey(fixedLibraryId: fixedLibraryId)
+        let storageKey = librarySelectionStorageKey(
+            fixedLibraryId: fixedLibraryId,
+            category: category
+        )
         selectionStorageKey = storageKey
         _storedLibraryId = State(initialValue: storedLibrarySelectionId(for: storageKey))
     }
@@ -231,7 +280,8 @@ struct LibrariesTabView: View {
         #endif
         .task(id: libraryRootScopeID(
             fixedLibraryId: fixedLibraryId,
-            authority: libraryAuthority
+            authority: libraryAuthority,
+            category: category
         )) {
             navPrefs.refresh()
             storedLibraryId = storedLibrarySelectionId(for: selectionStorageKey)
@@ -544,7 +594,7 @@ struct LibrariesTabView: View {
     /// Names a count by the acting server and profile as well as the library
     /// and scope, so a reused view never shows another session's count.
     private func countKey(for library: Library) -> String {
-        "\(libraryRootScopeID(fixedLibraryId: fixedLibraryId, authority: libraryAuthority))|\(pageID(for: library))"
+        "\(libraryRootScopeID(fixedLibraryId: fixedLibraryId, authority: libraryAuthority, category: category))|\(pageID(for: library))"
     }
 
     /// The tab bar shows the dock in its accessory slot (iOS 26.1 and
@@ -658,7 +708,11 @@ struct LibrariesTabView: View {
     }
 
     private func videoScope(for library: Library) -> LibraryVideoScope? {
-        mixedLibraryVideoScope(libraryType: library.type, selection: selectedVideoScope)
+        mixedLibraryVideoScope(
+            libraryType: library.type,
+            selection: selectedVideoScope,
+            category: category
+        )
     }
 
     private var activeLibrary: Library? {
@@ -670,6 +724,13 @@ struct LibrariesTabView: View {
     /// Mixed-library roots have their own scope rather than inheriting either
     /// Movies or Series.
     private var pickerScopeCategory: LibraryMediaCategory? {
+        // A media-type root opened the picker under its own type.
+        switch category {
+        case .movies: return .movies
+        case .series: return .series
+        case .audiobooks: return .audiobooks
+        default: break
+        }
         guard let fixedLibraryId,
               let fixed = libraries.first(where: { $0.id == fixedLibraryId }),
               !fixed.isMixedLibrary
@@ -691,7 +752,8 @@ struct LibrariesTabView: View {
         visibleLibrariesForRoot(
             libraries,
             fixedLibraryId: fixedLibraryId,
-            showAudiobooks: navPrefs.showAudiobooks
+            showAudiobooks: navPrefs.showAudiobooks,
+            category: category
         )
     }
 
@@ -742,14 +804,16 @@ struct LibrariesTabView: View {
     private func applyLibrarySelection() {
         let scopeID = libraryRootScopeID(
             fixedLibraryId: fixedLibraryId,
-            authority: libraryAuthority
+            authority: libraryAuthority,
+            category: category
         )
         let resolved = resolvedLibraryIdForRoot(
             libraries,
             fixedLibraryId: fixedLibraryId,
             showAudiobooks: navPrefs.showAudiobooks,
             storedLibraryId: storedLibraryId,
-            currentSelectionId: appliedScopeID == scopeID ? selectedLibraryId : nil
+            currentSelectionId: appliedScopeID == scopeID ? selectedLibraryId : nil,
+            category: category
         )
         appliedScopeID = scopeID
         selectedLibraryId = resolved
