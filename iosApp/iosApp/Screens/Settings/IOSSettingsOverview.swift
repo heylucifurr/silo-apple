@@ -288,7 +288,8 @@ struct IOSSettingsOverview: View {
         // A query naming the section shows every row; otherwise each row
         // appears only for its own terms.
         Section(.settingsExperimentalExtraFeatures) {
-            if matchesExperimentalName || matchesAudiobooks {
+            if AppVisibility.showsAudiobooksToggle,
+               matchesExperimentalName || matchesAudiobooks {
                 SettingsOverviewToggleRow(
                     title: .settingsExperimentalShowAudiobooks,
                     subtitle: .settingsExperimentalShowAudiobooksSubtitle,
@@ -392,7 +393,7 @@ struct IOSSettingsOverview: View {
 
     private var matchesExperimentalSection: Bool {
         matchesExperimentalName
-            || matchesAudiobooks
+            || (AppVisibility.showsAudiobooksToggle && matchesAudiobooks)
             || ExperimentalFeature.allCases.contains { matches(feature: $0) }
     }
 

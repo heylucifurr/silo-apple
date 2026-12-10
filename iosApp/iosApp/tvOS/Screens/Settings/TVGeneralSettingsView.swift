@@ -122,37 +122,41 @@ struct TVGeneralSettingsPane: View {
                 )
             }
 
-            TVSettingsSectionHeader(.homeCustomizeTvSettingsHeader)
+            if AppVisibility.showsHomeCustomization {
+                TVSettingsSectionHeader(.homeCustomizeTvSettingsHeader)
 
-            TVSettingsPickerRow(
-                title: .tabHome,
-                value: .homeCustomizeRowsButton
-            ) {
-                customizingPage = TVCustomizablePage(scope: .home, name: nil)
-            }
-
-            ForEach(customizableLibraries) { library in
                 TVSettingsPickerRow(
-                    title: .verbatim(library.name),
+                    title: .tabHome,
                     value: .homeCustomizeRowsButton
                 ) {
-                    customizingPage = TVCustomizablePage(scope: .library(library.id), name: library.name)
+                    customizingPage = TVCustomizablePage(scope: .home, name: nil)
                 }
+
+                ForEach(customizableLibraries) { library in
+                    TVSettingsPickerRow(
+                        title: .verbatim(library.name),
+                        value: .homeCustomizeRowsButton
+                    ) {
+                        customizingPage = TVCustomizablePage(scope: .library(library.id), name: library.name)
+                    }
+                }
+
+                TVSettingsFooter(.homeCustomizeSettingsDescription)
             }
 
-            TVSettingsFooter(.homeCustomizeSettingsDescription)
+            if AppVisibility.showsAudiobooksToggle {
+                TVSettingsSectionHeader(.settingsGeneralTopMenuHeaderTv)
 
-            TVSettingsSectionHeader(.settingsGeneralTopMenuHeaderTv)
+                TVSettingsToggleRow(
+                    title: .settingsExperimentalShowAudiobooks,
+                    isOn: navPrefs.showAudiobooks
+                ) {
+                    navPrefs.setShowAudiobooks(!navPrefs.showAudiobooks)
+                }
+                .focused(detailFocus, equals: .generalTopMenu)
 
-            TVSettingsToggleRow(
-                title: .settingsExperimentalShowAudiobooks,
-                isOn: navPrefs.showAudiobooks
-            ) {
-                navPrefs.setShowAudiobooks(!navPrefs.showAudiobooks)
+                TVSettingsFooter(.settingsGeneralTopMenuFooterTv)
             }
-            .focused(detailFocus, equals: .generalTopMenu)
-
-            TVSettingsFooter(.settingsGeneralTopMenuFooterTv)
         }
         .fullScreenCover(item: $activePicker) { picker in
             pickerSheet(for: picker)
