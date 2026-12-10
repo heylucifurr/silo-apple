@@ -405,7 +405,7 @@ private struct OpenDuoSidebarPanel: View {
             onSelect(destination.id)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: isSelected ? destination.selectedIcon : destination.icon)
+                menuIcon(isSelected ? destination.selectedIcon : destination.icon)
                     .font(.system(size: 16, weight: .semibold))
                     .frame(width: 22)
                     .foregroundStyle(isSelected ? Color.weFlixOnSurface : Color.weFlixOnSurface.opacity(0.72))

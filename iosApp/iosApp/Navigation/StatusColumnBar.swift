@@ -174,7 +174,7 @@ struct StatusColumnBar: View {
             selection = destination.id
         } label: {
             itemLabel(
-                systemImage: isSelected ? destination.selectedIcon : destination.icon,
+                name: isSelected ? destination.selectedIcon : destination.icon,
                 isSelected: isSelected
             )
         }
@@ -188,8 +188,12 @@ struct StatusColumnBar: View {
         return Menu {
             Picker(.shellStatusColumnMore, selection: $selection) {
                 ForEach(overflow) { destination in
-                    Label(destination.title, systemImage: destination.icon)
-                        .tag(destination.id)
+                    Label {
+                        Text(destination.title)
+                    } icon: {
+                        menuIcon(destination.icon)
+                    }
+                    .tag(destination.id)
                 }
             }
             .pickerStyle(.inline)
@@ -197,7 +201,7 @@ struct StatusColumnBar: View {
             // An overflow destination takes over the More slot's glyph while
             // it is open, so the column always shows where you are.
             itemLabel(
-                systemImage: selectedOverflow?.selectedIcon ?? "ellipsis",
+                name: selectedOverflow?.selectedIcon ?? "ellipsis",
                 isSelected: selectedOverflow != nil
             )
         }
@@ -208,8 +212,8 @@ struct StatusColumnBar: View {
         .accessibilityValue(selectedOverflow?.title ?? "")
     }
 
-    private func itemLabel(systemImage: String, isSelected: Bool) -> some View {
-        Image(systemName: systemImage)
+    private func itemLabel(name: String, isSelected: Bool) -> some View {
+        menuIcon(name)
             .font(.system(size: 19, weight: .semibold))
             .foregroundStyle(isSelected ? Color.weFlixOnSurface : Color.weFlixOnSurface.opacity(0.72))
             .frame(width: Self.pillWidth - 8, height: Self.itemHeight - 6)

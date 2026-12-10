@@ -2923,18 +2923,25 @@ struct MainTabView: View {
         NavigationStack(path: $router.path) {
             TabView(selection: $selectedDestinationID) {
                 ForEach(visibleDestinations) { destination in
-                    Tab(
-                        destination.title,
-                        systemImage: selectedDestinationID == destination.id
-                            ? destination.selectedIcon
-                            : destination.icon,
-                        value: destination.id
-                    ) {
-                        destinationContent(for: destination)
-                            #if os(iOS)
-                            .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
-                            #endif
-                    }
+                    // `.tabItem` rather than `Tab(_:systemImage:)`: that initialiser
+                    // takes an SF Symbol name only, and the media categories carry
+                    // bundled artwork. `menuIcon(_:)` draws either kind.
+                    destinationContent(for: destination)
+                        #if os(iOS)
+                        .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
+                        #endif
+                        .tabItem {
+                            Label {
+                                Text(destination.title)
+                            } icon: {
+                                menuIcon(
+                                    selectedDestinationID == destination.id
+                                        ? destination.selectedIcon
+                                        : destination.icon
+                                )
+                            }
+                        }
+                        .tag(destination.id)
                 }
             }
             .navigationDestination(for: Route.self) { route in
@@ -3219,7 +3226,7 @@ struct MainTabView: View {
                 Label {
                     Text(destination.title)
                 } icon: {
-                    Image(systemName: isSelected ? destination.selectedIcon : destination.icon)
+                    menuIcon(isSelected ? destination.selectedIcon : destination.icon)
                         #if os(iOS)
                         // Row icons otherwise take the list's graphite tint,
                         // which is also the selected row's fill.
