@@ -434,7 +434,7 @@ private struct OpenDuoSidebarPanel: View {
     @ViewBuilder
     private var sidebarNowPlayingCard: some View {
         if weFlixControl.remotePlaybackEngaged {
-            let targetName = weFlixControl.engagedTargetName ?? "Silo TV"
+            let targetName = weFlixControl.engagedTargetName ?? "WeFlix TV"
             let stateTitle = weFlixControl.state?.title
             let titleText = (!weFlixControl.isReconnecting && weFlixControl.hasRemotePlayback)
                 ? ((stateTitle?.isEmpty == false ? stateTitle : nil) ?? targetName)

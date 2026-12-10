@@ -93,7 +93,7 @@ final class RemotePlaybackIdentityManager {
             case .invalidOffer:
                 return "The phone sent an invalid server or profile."
             case .unsupportedServer:
-                return "Update the phone's Silo server to use profile handoff."
+                return "Update the phone's WeFlix server to use profile handoff."
             case .denied:
                 return "Profile handoff was denied."
             case .expired:
@@ -104,7 +104,7 @@ final class RemotePlaybackIdentityManager {
                 if let help { return help }
                 return "This Apple TV can't reach \(serverName ?? "the phone's server")."
             case .identityMismatch:
-                return "The address the phone offered belongs to a different Silo server."
+                return "The address the phone offered belongs to a different WeFlix server."
             }
         }
     }

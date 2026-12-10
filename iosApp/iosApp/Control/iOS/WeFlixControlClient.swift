@@ -1526,7 +1526,7 @@ final class WeFlixControlClient {
 
         attachNowPlayingIfNeeded()
         nowPlaying.update(
-            title: state.title.isEmpty ? "Silo TV" : state.title, // i18n-ignore: product name on the lock screen
+            title: state.title.isEmpty ? "WeFlix TV" : state.title, // i18n-ignore: product name on the lock screen
             duration: state.duration,
             position: clock.displayTime(),
             isPlaying: clock.isPlaying(),

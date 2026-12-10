@@ -220,7 +220,7 @@ struct WeFlixControlRemoteView: View {
             Image(systemName: "appletvremote.gen4")
                 .font(.system(size: 44, weight: .medium))
                 .foregroundStyle(Color.weFlixOnSurface)
-            Text(.castRemoteConnectedTo(controller.activeTarget?.name ?? "Silo TV"))
+            Text(.castRemoteConnectedTo(controller.activeTarget?.name ?? "WeFlix TV"))
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Color.weFlixOnSurface)
             Text(.castRemoteIdleHint)
@@ -234,7 +234,7 @@ struct WeFlixControlRemoteView: View {
     private var reconnectingView: some View {
         VStack(spacing: 18) {
             ProgressView()
-            Text(.remoteReconnectingTo(controller.lastTarget?.name ?? "Silo TV"))
+            Text(.remoteReconnectingTo(controller.lastTarget?.name ?? "WeFlix TV"))
                 .font(.headline)
                 .foregroundStyle(Color.weFlixSecondaryText)
             (controller.lastTarget?.transport.isRoku == true
@@ -279,7 +279,7 @@ struct WeFlixControlRemoteView: View {
                 .tint(Color.weFlixOnSurface)
             } else {
                 ProgressView()
-                Text(.castRemoteConnectingTo(controller.activeTarget?.name ?? "Silo TV"))
+                Text(.castRemoteConnectingTo(controller.activeTarget?.name ?? "WeFlix TV"))
                     .font(.headline)
                     .foregroundStyle(Color.weFlixSecondaryText)
             }
@@ -528,7 +528,7 @@ private struct RemoteNowPlayingContent: View {
     private var transitionStatusLabel: some View {
         let resolvedTarget = targetName.flatMap { $0.isEmpty ? nil : $0 }
         if pendingLaunch?.phase == .connecting {
-            Text(.castRemoteConnectingTo(resolvedTarget ?? "Silo TV"))
+            Text(.castRemoteConnectingTo(resolvedTarget ?? "WeFlix TV"))
         } else {
             let phaseLabel: LocalizedStringResource = {
                 if let pending = pendingLaunch {
