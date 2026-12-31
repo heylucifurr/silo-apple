@@ -148,13 +148,15 @@ struct TVGeneralSettingsPane: View {
     private var featuresSection: some View {
         TVSettingsSectionHeader(.settingsSectionFeatures)
 
-        TVSettingsToggleRow(
-            title: .settingsGeneralAudiobooksTitle,
-            isOn: navPrefs.showAudiobooks
-        ) {
-            navPrefs.setShowAudiobooks(!navPrefs.showAudiobooks)
+        if AppVisibility.showsAudiobooksToggle {
+            TVSettingsToggleRow(
+                title: .settingsGeneralAudiobooksTitle,
+                isOn: navPrefs.showAudiobooks
+            ) {
+                navPrefs.setShowAudiobooks(!navPrefs.showAudiobooks)
+            }
+            .focused(detailFocus, equals: .generalAudiobooks)
         }
-        .focused(detailFocus, equals: .generalAudiobooks)
 
         TVSettingsToggleRow(
             title: .settingsGeneralWatchPartyTitle,

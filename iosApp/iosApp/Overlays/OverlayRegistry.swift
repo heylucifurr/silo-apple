@@ -277,8 +277,9 @@ private extension OverlayRegistry {
         score.map { "\(mark) \($0)" }
     }
 
-    /// A rating badge. Ratings default to the left-edge rail: the top-right
-    /// corner they once shared shows watch status.
+    /// A rating badge, in the top-right corner as the web places it. The
+    /// watch-status indicator keeps the corner's very tip on a poster, so the
+    /// badge starts just to its left.
     static func rating(
         _ id: OverlayId,
         mark: String,
@@ -287,7 +288,7 @@ private extension OverlayRegistry {
     ) -> OverlayDef {
         OverlayDef(
             id: id,
-            defaultPosition: .leftEdge,
+            defaultPosition: .topRight,
             defaultEnabled: false,
             defaultAccent: accent,
             iconCapable: false,

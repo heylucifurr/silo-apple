@@ -17,7 +17,9 @@ struct InterfaceCustomizationView: View {
     var body: some View {
         let _ = locale
         TheatreGlassScrollPage {
-            homeSection
+            if AppVisibility.showsHomeCustomization {
+                homeSection
+            }
             cardsSection
             if showsTitlePagesSection {
                 titlePagesSection

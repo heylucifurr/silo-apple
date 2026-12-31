@@ -41,26 +41,24 @@ enum OverlayId: String, Hashable {
     case rtCertifiedFresh = "rt_certified_fresh"
 }
 
-/// Where a badge sits on the card: three corners and a rail centred on each
-/// side edge. The top-right corner belongs to the watch-status indicator
-/// (`CardWatchStatus`), so no badge is placed there. Mirrors
-/// `OVERLAY_POSITIONS` in `web/src/lib/overlays/types.ts`.
+/// Where a badge sits on the card: four corners and a rail centred on each
+/// side edge. The watch-status indicator (`CardWatchStatus`) keeps the very
+/// corner of a poster's top-right, so badges placed there stop short of it.
+/// Mirrors `OVERLAY_POSITIONS` in `web/src/lib/overlays/types.ts`.
 enum OverlayPosition: String, Hashable {
     case topLeft = "top-left"
+    case topRight = "top-right"
     case bottomLeft = "bottom-left"
     case bottomRight = "bottom-right"
     case leftEdge = "left-edge"
     case rightEdge = "right-edge"
 
-    /// The position a stored document names. The contract keeps `top-right`
-    /// valid for documents written before that corner held watch status;
-    /// such a badge draws on the right-edge rail, the same side of the card.
+    /// The position a stored document names. Documents written while the
+    /// top-right corner was reserved for watch status drew such a badge on the
+    /// right-edge rail; they now land in the corner they name, because that is
+    /// what the web writes and what the badge is for.
     init?(stored: String) {
-        if stored == "top-right" {
-            self = .rightEdge
-        } else {
-            self.init(rawValue: stored)
-        }
+        self.init(rawValue: stored)
     }
 }
 

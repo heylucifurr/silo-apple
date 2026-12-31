@@ -213,16 +213,18 @@ struct GeneralSettingsView: View {
 
     private var featuresSection: some View {
         TheatreGlassSection(title: .settingsSectionFeatures) {
-            TheatreGlassToggleRow(
-                title: .settingsGeneralAudiobooksTitle,
-                subtitle: .settingsGeneralAudiobooksSubtitle,
-                isOn: Binding(
-                    get: { navPrefs.showAudiobooks },
-                    set: { navPrefs.setShowAudiobooks($0) }
+            if AppVisibility.showsAudiobooksToggle {
+                TheatreGlassToggleRow(
+                    title: .settingsGeneralAudiobooksTitle,
+                    subtitle: .settingsGeneralAudiobooksSubtitle,
+                    isOn: Binding(
+                        get: { navPrefs.showAudiobooks },
+                        set: { navPrefs.setShowAudiobooks($0) }
+                    )
                 )
-            )
 
-            TheatreGlassDivider()
+                TheatreGlassDivider()
+            }
 
             TheatreGlassToggleRow(
                 title: .settingsGeneralWatchPartyTitle,

@@ -5,8 +5,7 @@ import UIKit
 #endif
 
 /// Renders the enabled overlay badges for an item where the profile's prefs
-/// place them: the top-left corner, the two bottom corners, and a rail
-/// centred on each side edge. Designed to layer over a card's artwork, under
+/// place them: the four corners and a rail centred on each side edge. Designed to layer over a card's artwork, under
 /// any focus chrome. Watch status also appears when profile badges are off.
 ///
 /// The layout rules are the web's (`web/src/components/overlays/CardOverlays.tsx`
@@ -15,8 +14,8 @@ import UIKit
 ///
 /// - A corner draws at most three badges and a rail four; the rest are
 ///   dropped rather than overlapping.
-/// - The top-right corner belongs to `CardWatchStatus`. No badge is drawn
-///   there, and the top row leaves room for it.
+/// - `CardWatchStatus` keeps the very tip of the top-right corner; badges
+///   placed there start to its left, and the top row leaves room for it.
 /// - A filled badge on a rail is a tab, flush against the card edge.
 /// - The bottom corners share the bottom edge row by row.
 /// - The `band` preset draws each edge's badges as one strip over a scrim.
@@ -73,6 +72,7 @@ struct CardOverlays: View {
             preset: prefs.preset,
             style: prefs.style,
             topLeft: resolve(.topLeft, preset: preset, limit: Self.maxBadgesPerCorner),
+            topRight: resolve(.topRight, preset: preset, limit: Self.maxBadgesPerCorner),
             bottomLeft: resolve(.bottomLeft, preset: preset, limit: Self.maxBadgesPerCorner),
             bottomRight: resolve(.bottomRight, preset: preset, limit: Self.maxBadgesPerCorner),
             leftRail: resolve(.leftEdge, preset: preset, limit: Self.maxBadgesPerRail),
@@ -101,6 +101,7 @@ struct CardBadgeLayers: View {
         let preset: PresetId
         let style: OverlayStyle?
         fileprivate let topLeft: [ResolvedBadge]
+        fileprivate let topRight: [ResolvedBadge]
         fileprivate let bottomLeft: [ResolvedBadge]
         fileprivate let bottomRight: [ResolvedBadge]
         fileprivate let leftRail: [ResolvedBadge]
@@ -111,7 +112,7 @@ struct CardBadgeLayers: View {
         let hasProgressBar: Bool
 
         var isEmpty: Bool {
-            !played && episodesLeft == nil && topLeft.isEmpty && bottomLeft.isEmpty && bottomRight.isEmpty
+            !played && episodesLeft == nil && topLeft.isEmpty && topRight.isEmpty && bottomLeft.isEmpty && bottomRight.isEmpty
                 && leftRail.isEmpty && rightRail.isEmpty
         }
     }
@@ -145,7 +146,7 @@ struct CardBadgeLayers: View {
             let railWidth = proxy.size.width * Self.railMaxWidth
 
             ZStack {
-                topRow(contents.topLeft, context: context, artwork: proxy.size)
+                topRow(left: contents.topLeft, right: contents.topRight, context: context, artwork: proxy.size)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 if !contents.leftRail.isEmpty {
                     BadgeStack(badges: contents.leftRail, alignment: .leading, context: context, rail: flushRails ? .left : nil)
@@ -183,21 +184,33 @@ struct CardBadgeLayers: View {
     }
 
     @ViewBuilder
-    private func topRow(_ badges: [ResolvedBadge], context: BadgeContext, artwork: CGSize) -> some View {
+    private func topRow(
+        left: [ResolvedBadge],
+        right: [ResolvedBadge],
+        context: BadgeContext,
+        artwork: CGSize
+    ) -> some View {
         let inset = context.length(Self.edgeInset)
         let gap = context.length(Self.edgeGap)
         let hasStatus = contents.played || contents.episodesLeft != nil
         let metrics = WatchStatusMetrics(artwork: artwork, variant: contents.variant, dynamicTypeSize: dynamicTypeSize)
         let status = CardWatchStatus(played: contents.played, episodesLeft: contents.episodesLeft, metrics: metrics)
 
-        if badges.isEmpty {
+        if left.isEmpty && right.isEmpty {
             if hasStatus { status }
         } else if context.preset.layout == .band {
             // Let the band drop trailing marks to fit the remaining width.
             HStack(alignment: .top, spacing: gap) {
-                BandMarks(badges: badges, context: context)
-                    .padding(.top, inset)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !left.isEmpty {
+                    BandMarks(badges: left, context: context)
+                        .padding(.top, inset)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !right.isEmpty {
+                    BandMarks(badges: right, context: context)
+                        .padding(.top, inset)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 if hasStatus { status }
             }
             .padding(.leading, inset)
@@ -207,15 +220,25 @@ struct CardBadgeLayers: View {
         } else {
             // Reserve the actual localized count first. Each badge can use
             // the remaining width without moving either corner down.
+            // Two filled corners share what the status leaves.
+            let statusWidth = hasStatus
+                ? 3 + metrics.maxWidth(played: contents.played, episodesLeft: contents.episodesLeft)
+                : inset
+            let room = artwork.width - inset - statusWidth
+            let sharesRow = !left.isEmpty && !right.isEmpty
+            let badgeRoom: CGFloat? = sharesRow ? (room - 3) / 2 : (hasStatus ? room : nil)
             HStack(alignment: .top, spacing: 3) {
-                BadgeStack(
-                    badges: badges, alignment: .leading, context: context,
-                    statusRoom: hasStatus
-                        ? artwork.width - inset - 3 - metrics.maxWidth(played: contents.played, episodesLeft: contents.episodesLeft)
-                        : nil
-                )
-                    .padding([.top, .leading], inset)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if !left.isEmpty {
+                    BadgeStack(badges: left, alignment: .leading, context: context, statusRoom: badgeRoom)
+                        .padding([.top, .leading], inset)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+                if !right.isEmpty {
+                    BadgeStack(badges: right, alignment: .trailing, context: context, statusRoom: badgeRoom)
+                        .padding(.top, inset)
+                        .padding(.leading, sharesRow ? 0 : inset)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                }
                 if hasStatus { status.layoutPriority(1) }
             }
             .padding(.trailing, hasStatus ? 0 : inset)

@@ -19,7 +19,9 @@ struct TVAppearanceSettingsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            homeSection
+            if AppVisibility.showsHomeCustomization {
+                homeSection
+            }
             cardsSection
             if showsTitlePagesSection {
                 titlePagesSection

@@ -463,8 +463,9 @@ struct IOSSettingsOverview: View {
                 .settingsSearchIosTermsGeneral,
                 "general", "profile", "selection", "launch", "startup", "automatic",
                 "every time", "hours", "who's watching", "pin", "language", "metadata",
-                "audiobooks", "watch party", "features"
-            ) || matches(.settingsSearchIosTermsAudiobooks, "audiobooks", "navigation", "library")
+                "watch party", "features"
+            ) || (AppVisibility.showsAudiobooksToggle
+                && matches(.settingsSearchIosTermsAudiobooks, "audiobooks", "navigation", "library"))
                 || (viewModel.offersNotInterested && matches(
                     .settingsSearchIosTermsNotInterested,
                     "not interested", "recommendations", "recommended", "for you", "hidden", "hide", "thumbs down"

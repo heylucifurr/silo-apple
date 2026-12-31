@@ -62,10 +62,9 @@ final class OverlayRegistryTests: XCTestCase {
         XCTAssertTrue(OverlayRegistry.formatLines(for: .studio, data: OverlayData(studio: "Studio One")).isEmpty)
     }
 
-    func testNoBadgeDefaultsToTheWatchStatusCorner() throws {
-        // Ratings sit on the left rail and ribbons on the right, as on web.
-        XCTAssertEqual(try def("rating_imdb").defaultPosition, .leftEdge)
-        XCTAssertEqual(try def("rating_rt_audience").defaultPosition, .leftEdge)
+    func testRatingsDefaultToTheTopRightCornerAndRibbonsToTheRightRail() throws {
+        XCTAssertEqual(try def("rating_imdb").defaultPosition, .topRight)
+        XCTAssertEqual(try def("rating_rt_audience").defaultPosition, .topRight)
         XCTAssertEqual(try def("show_status").defaultPosition, .rightEdge)
     }
 

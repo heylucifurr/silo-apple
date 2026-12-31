@@ -56,10 +56,11 @@ final class AppNavPreferences {
         AccountScope.current?.adoptedKey(storagePrefix, defaults: .shared)
     }
 
-    /// Contract default for `nav.show_audiobooks` (manifest revision 37):
-    /// audiobooks appear in navigation whenever the server has audiobook
-    /// libraries. A stored per-profile choice still wins.
-    private static let defaultShowAudiobooks = true
+    /// Audiobooks stay opt-in here. The contract default (manifest revision 37)
+    /// is on, but this build hides the switch
+    /// (`AppVisibility.showsAudiobooksToggle`), so nobody could turn them off.
+    /// A stored per-profile choice still wins.
+    private static let defaultShowAudiobooks = false
 
     static var storagePrefix: String {
         #if os(tvOS)
