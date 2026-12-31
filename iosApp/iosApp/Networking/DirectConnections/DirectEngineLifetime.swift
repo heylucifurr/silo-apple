@@ -1,5 +1,5 @@
 import Foundation
-import WeFlixDirect
+import SiloDirect
 
 /// Keeps a Direct connections client's engine running for as long as the app
 /// is in use and Direct is usable, so that whatever needs the direct path

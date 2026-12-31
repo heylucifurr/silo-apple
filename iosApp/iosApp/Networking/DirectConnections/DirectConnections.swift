@@ -6,7 +6,7 @@ import UIKit
 import Foundation
 import Observation
 import OSLog
-import WeFlixDirect
+import SiloDirect
 
 /// Direct connections for the account in use: media carried over a direct
 /// UDP path to the API host by the WeFlix Direct bundle (silo-apple#1248).
@@ -355,7 +355,7 @@ final class DirectConnections {
     /// A Play, a Resume or an autoplay was committed.
     func notePlayCommitted() { note(.play) }
 
-    private func note(_ intent: WeFlixDirect.Intent) {
+    private func note(_ intent: SiloDirect.Intent) {
         Task {
             // Only the account in use reports intent: a client that waits to
             // be closed after an account switch stays idle.
@@ -836,7 +836,7 @@ extension DirectConnections.Environment {
         },
         server: LiveDirectConnectionsServer(),
         makeEngine: { baseURL, deviceID, storageKey in
-            try await WeFlixDirectClient(baseURL: baseURL, deviceID: deviceID, storageKey: storageKey)
+            try await SiloDirectClient(baseURL: baseURL, deviceID: deviceID, storageKey: storageKey)
         },
         deviceID: { AppleDeviceIdentity.current.id },
         accountInUse: {

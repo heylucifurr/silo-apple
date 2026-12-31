@@ -1,6 +1,6 @@
 import CryptoKit
 import Security
-import WeFlixDirect
+import SiloDirect
 import XCTest
 
 /// The WeFlix Direct bundle itself, inside the app: that it links, that its Go
@@ -37,7 +37,7 @@ final class DirectConnectionsBundleTests: XCTestCase {
     /// A new client reports a status before any capability document: no
     /// engine, the regular path, and nothing for the app to do.
     func testAClientIsCreatedAndReportsItsFirstStatus() async throws {
-        let client = try await WeFlixDirectClient(baseURL: baseURL, deviceID: "device-1", storageKey: storageKey)
+        let client = try await SiloDirectClient(baseURL: baseURL, deviceID: "device-1", storageKey: storageKey)
         let status = try await client.status()
         XCTAssertEqual(status.engine, .off)
         XCTAssertEqual(status.advice, .regular)
@@ -48,7 +48,7 @@ final class DirectConnectionsBundleTests: XCTestCase {
     /// The first status a stream yields is the current one, and the stream
     /// ends when the client closes.
     func testTheStatusStreamYieldsTheCurrentStatusAndEndsAtClose() async throws {
-        let client = try await WeFlixDirectClient(baseURL: baseURL, deviceID: "device-1", storageKey: storageKey)
+        let client = try await SiloDirectClient(baseURL: baseURL, deviceID: "device-1", storageKey: storageKey)
         var statuses = client.statuses().makeAsyncIterator()
         let first = await statuses.next()
         XCTAssertEqual(first?.advice, .regular)
@@ -73,7 +73,7 @@ final class DirectConnectionsBundleTests: XCTestCase {
     /// and the address is a name reserved for examples. The document names
     /// protocol revision 1, the one the pinned bundle speaks.
     private func nodeKey() async throws -> String {
-        let client = try await WeFlixDirectClient(baseURL: baseURL, deviceID: "device-1", storageKey: storageKey)
+        let client = try await SiloDirectClient(baseURL: baseURL, deviceID: "device-1", storageKey: storageKey)
         let document = """
         {"revision":"1","state":"available","allowed":true,"protocol_revision":"1",\
         "coordination_url":"/api/v2/direct-connections","tls_pin":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",\

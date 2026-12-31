@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import OSLog
-import WeFlixDirect
+import SiloDirect
 import Synchronization
 
 /// One server and one account's Direct connections. It owns the WeFlix Direct
@@ -72,7 +72,7 @@ final class DirectConnectionsCoordinator {
 
     let pair: Pair
     /// The newest status, for logs and for the screens that show the path.
-    private(set) var status: WeFlixDirect.Status?
+    private(set) var status: SiloDirect.Status?
     /// The server refused the last enrollment because the account holds the
     /// most devices it may. Cleared by the next enrollment that succeeds.
     private(set) var deviceLimitReached = false
@@ -141,7 +141,7 @@ final class DirectConnectionsCoordinator {
     private var hasTicket = false
     /// One plan open on this client.
     private struct OpenPlan {
-        let route: WeFlixDirect.PlanRoute
+        let route: SiloDirect.PlanRoute
         /// The media URL and stream headers of the plan as the server sent
         /// it: what a regular sample reads on the app's own stack.
         let media: (url: String, headers: [String: String])?
@@ -262,7 +262,7 @@ final class DirectConnectionsCoordinator {
         }
     }
 
-    func noteIntent(_ intent: WeFlixDirect.Intent) async {
+    func noteIntent(_ intent: SiloDirect.Intent) async {
         guard !isClosed else { return }
         await engine.noteIntent(intent)
     }
@@ -411,7 +411,7 @@ final class DirectConnectionsCoordinator {
         /// newest status, so a stop and the start after it can arrive as
         /// one: an engine seen active and then starting stopped in between,
         /// at a time this search cannot know.
-        private var lastEngine: WeFlixDirect.EngineState?
+        private var lastEngine: SiloDirect.EngineState?
         /// The engine, as last seen on this search, was enrolled and had
         /// only its path left to confirm. The advice of an Automatic device
         /// says whether it is enrolled. A Direct-only client's does not,
@@ -447,7 +447,7 @@ final class DirectConnectionsCoordinator {
 
         /// - Parameter holdsTicket: Whether the client knows its engine to
         ///   hold a ticket. Read only for a Direct-only client's status.
-        mutating func follow(_ status: WeFlixDirect.Status, holdsTicket: Bool, at now: SuspendingClock.Instant,
+        mutating func follow(_ status: SiloDirect.Status, holdsTicket: Bool, at now: SuspendingClock.Instant,
                              wall: ContinuousClock.Instant, limit: Duration) {
             let isOffered = status.adviceReason != .capabilityUnavailable
             if offered == false, isOffered { startOver(at: now) }
@@ -520,7 +520,7 @@ final class DirectConnectionsCoordinator {
     /// would not change: the Local route, a refusal, or what the bundle
     /// learned of this network (`udp_blocked`, `udp_slow`,
     /// `direct_unavailable`).
-    fileprivate nonisolated static func lacksOnlyThePath(_ reason: WeFlixDirect.AdviceReason?) -> Bool {
+    fileprivate nonisolated static func lacksOnlyThePath(_ reason: SiloDirect.AdviceReason?) -> Bool {
         reason == .pathUnconfirmed || reason == .notEnrolled
     }
 
@@ -529,7 +529,7 @@ final class DirectConnectionsCoordinator {
     /// its reason once the device is enrolled. While it enrolls again, as
     /// a change of the Connection path makes it do, the reason is the
     /// missing enrollment and only the status's facts name the finding.
-    fileprivate nonisolated static func rulesOutThePath(_ facts: [WeFlixDirect.Fact]) -> Bool {
+    fileprivate nonisolated static func rulesOutThePath(_ facts: [SiloDirect.Fact]) -> Bool {
         facts.contains { $0 == .udpBlocked || $0 == .udpSlow || $0 == .directUnavailable }
     }
 
@@ -587,7 +587,7 @@ final class DirectConnectionsCoordinator {
         hasTicket ? .transport(transport) : .unspecified
     }
 
-    private func currentActions() async -> [WeFlixDirect.Action] {
+    private func currentActions() async -> [SiloDirect.Action] {
         (try? await engine.status())?.actions ?? status?.actions ?? []
     }
 
@@ -606,12 +606,12 @@ final class DirectConnectionsCoordinator {
         guard !isClosed, !isEnding else { throw DirectConnectionsClosed() }
         guard let bearer, !bearer.isEmpty else { return nil }
         let facts = Self.facts(ofPlan: plan)
-        let route: WeFlixDirect.PlanRoute
+        let route: SiloDirect.PlanRoute
         do {
             route = try await engine.openPlan(plan, authorization: MediaAuthorization(bearer: bearer))
         } catch {
             guard !isClosed, !isEnding else { throw DirectConnectionsClosed() }
-            guard (error as? WeFlixDirectError)?.code == .planNotRunnable else { throw error }
+            guard (error as? SiloDirectError)?.code == .planNotRunnable else { throw error }
             throw await declineActions(ofUnopenedPlan: facts.planID)
         }
         // An open can finish while sign-out is withdrawing the enrollment,
@@ -769,7 +769,7 @@ final class DirectConnectionsCoordinator {
 
     // MARK: - Status
 
-    private func apply(_ status: WeFlixDirect.Status) {
+    private func apply(_ status: SiloDirect.Status) {
         guard !isClosed, !isEnding else { return }
         if Self.summary(of: status) != self.status.map(Self.summary) {
             Self.logger.info("status: \(Self.summary(of: status), privacy: .public)")
@@ -806,7 +806,7 @@ final class DirectConnectionsCoordinator {
 
     /// Hands each plan action to the player that holds its plan, once. An
     /// action whose plan has no player yet waits for ``setPlayer(of:_:)``.
-    private func tellPlayers(_ actions: [WeFlixDirect.Action]) {
+    private func tellPlayers(_ actions: [SiloDirect.Action]) {
         for action in actions {
             switch action {
             case .replan(let replan):
@@ -851,14 +851,14 @@ final class DirectConnectionsCoordinator {
 
     /// The parts of a status worth a log line. None is a secret: no ticket,
     /// key or URL is in a status.
-    private nonisolated static func summary(of status: WeFlixDirect.Status) -> String {
+    private nonisolated static func summary(of status: SiloDirect.Status) -> String {
         let facts = status.facts.map(\.rawValue).joined(separator: ",")
         let actions = status.actions.map(actionName).joined(separator: ",")
         return "engine=\(status.engine.rawValue) path=\(status.path.rawValue) advice=\(status.advice.rawValue)"
             + " reason=\(status.adviceReason.rawValue) facts=[\(facts)] actions=[\(actions)]"
     }
 
-    private nonisolated static func actionName(_ action: WeFlixDirect.Action) -> String {
+    private nonisolated static func actionName(_ action: SiloDirect.Action) -> String {
         switch action {
         case .enroll: return "enroll"
         case .refreshCapability: return "refresh_capability"
@@ -877,7 +877,7 @@ final class DirectConnectionsCoordinator {
 
     /// Enrolls the device with the node key and connection path the action
     /// names, then answers the action with the ticket or the problem code.
-    private func answer(_ action: WeFlixDirect.Enroll) async {
+    private func answer(_ action: SiloDirect.Enroll) async {
         guard !isEnding else { return }
         // The reason is for this log only; it never goes to the server.
         Self.logger.info("enroll asked: \(action.reason, privacy: .public)")
@@ -916,7 +916,7 @@ final class DirectConnectionsCoordinator {
             enrolledPath = DirectConnectionPath(rawValue: action.connectionPath.rawValue)
             ticketPath = enrolledPath
             Self.logger.info("enrolled")
-        } catch let error as WeFlixDirectError where error.code == .stale || error.code == .closed {
+        } catch let error as SiloDirectError where error.code == .stale || error.code == .closed {
             // A newer enroll action replaced this one, or the client closed:
             // there is nothing left to answer.
         } catch {
@@ -925,7 +925,7 @@ final class DirectConnectionsCoordinator {
         }
     }
 
-    private func fail(_ action: WeFlixDirect.Enroll, code: String) async {
+    private func fail(_ action: SiloDirect.Enroll, code: String) async {
         do {
             try await engine.enrollFailed(enrollID: action.enrollID, code: code)
         } catch {
@@ -935,7 +935,7 @@ final class DirectConnectionsCoordinator {
 
     /// Coordination stopped on a `409`: refetches the capability document,
     /// which is the call that satisfies the action.
-    private func answer(_ action: WeFlixDirect.RefreshCapability) async {
+    private func answer(_ action: SiloDirect.RefreshCapability) async {
         Self.logger.info(
             "capability refetch asked: \(action.operation, privacy: .public) answered \(action.status, privacy: .public)")
         var delays = Self.capabilityRetryDelays.makeIterator()
@@ -963,7 +963,7 @@ final class DirectConnectionsCoordinator {
     /// once on the app's own stack, and gives the engine the result to
     /// compare. A read that measured nothing is reported as failed, never as
     /// a number.
-    private func answer(_ action: WeFlixDirect.RegularSample) async {
+    private func answer(_ action: SiloDirect.RegularSample) async {
         let reading = await regularReading(for: action)
         do {
             if let reading {
@@ -976,7 +976,7 @@ final class DirectConnectionsCoordinator {
         }
     }
 
-    private func regularReading(for action: WeFlixDirect.RegularSample) async -> WeFlixDirect.Reading? {
+    private func regularReading(for action: SiloDirect.RegularSample) async -> SiloDirect.Reading? {
         guard !isEnding, let media = openPlans.values.first(where: { $0.route.planID == action.planID })?.media,
               let auth = await currentAuth(),
               // The plan's media on the saved address, with what a regular
@@ -992,7 +992,7 @@ final class DirectConnectionsCoordinator {
               // The engine never moves a play to a regular path that is QUIC
               // too, so a reading whose protocol is unknown is no reading.
               let httpProtocol = Self.httpProtocol(result.networkProtocol) else { return nil }
-        return WeFlixDirect.Reading(
+        return SiloDirect.Reading(
             transport: .regular, kbps: result.bytes * 8 / result.milliseconds, bytes: result.bytes,
             ms: result.milliseconds,
             startedUnixMs: Int64((result.startedAt.timeIntervalSince1970 * 1000).rounded(.down)),
@@ -1035,11 +1035,11 @@ final class DirectConnectionsCoordinator {
         do {
             do {
                 return try await openProbe(bytes: bytes)
-            } catch let error as WeFlixDirectError where error.code == .notReady {
+            } catch let error as SiloDirectError where error.code == .notReady {
                 guard await waitForDirectPath(Self.probePathWait) else { throw error }
                 return try await openProbe(bytes: bytes)
             }
-        } catch let error as WeFlixDirectError {
+        } catch let error as SiloDirectError {
             // Only `not_ready` says there is no direct path (contract v1,
             // step 10). Any other refusal says nothing of one, and neither
             // does a client that closed while the path was waited for.
@@ -1079,7 +1079,7 @@ final class DirectConnectionsCoordinator {
         guard !isClosed, !isEnding, test.durationMs > 0,
               let httpProtocol = Self.httpProtocol(test.networkProtocol) ?? (test.path == .direct ? .h1 : nil)
         else { return }
-        let reading = WeFlixDirect.Reading(
+        let reading = SiloDirect.Reading(
             transport: test.path == .direct ? .direct : .regular, kbps: Int64(test.kbps), bytes: Int64(test.bytes),
             ms: Int64(test.durationMs),
             startedUnixMs: Int64((test.startedAt.timeIntervalSince1970 * 1000).rounded(.down)),
@@ -1095,7 +1095,7 @@ final class DirectConnectionsCoordinator {
     /// URLSession's name for the negotiated protocol as the reading's value,
     /// or nil for one it does not name or this code does not know. Apple's
     /// stack cannot be pinned to a protocol, so the reading says which it got.
-    nonisolated static func httpProtocol(_ name: String?) -> WeFlixDirect.Reading.HTTPProtocol? {
+    nonisolated static func httpProtocol(_ name: String?) -> SiloDirect.Reading.HTTPProtocol? {
         guard let name = name?.lowercased() else { return nil }
         if name == "h3" || name.hasPrefix("h3-") { return .h3 }
         if name == "h2" { return .h2 }
@@ -1192,7 +1192,7 @@ final class DirectConnectionsCoordinator {
     nonisolated static func describe(_ error: Error) -> String {
         let code = problemCode(of: error)
         if !code.isEmpty { return code }
-        if let error = error as? WeFlixDirectError { return error.description }
+        if let error = error as? SiloDirectError { return error.description }
         if error is CancellationError { return "cancelled" }
         let error = error as NSError
         return "\(error.domain) \(error.code)"

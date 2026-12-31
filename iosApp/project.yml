@@ -83,10 +83,10 @@ packages:
     url: https://github.com/kean/Nuke
     from: "13.2.3"
   # The WeFlix Direct bundle (https://github.com/Silo-Server/silo-direct): one
-  # Go library behind the `WeFlixDirectClient` Swift actor. The release tag's
+  # Go library behind the `SiloDirectClient` Swift actor. The release tag's
   # Package.swift names its XCFramework by URL and checksum. The bundle
   # carries the app's only Go runtime: an app can link one Go library.
-  WeFlixDirect:
+  SiloDirect:
     url: https://github.com/Silo-Server/silo-direct
     exactVersion: 0.1.0
 
@@ -147,8 +147,8 @@ targets:
         product: Nuke
       - package: Nuke
         product: NukeUI
-      - package: WeFlixDirect
-        product: WeFlixDirect
+      - package: SiloDirect
+        product: SiloDirect
       - target: WeFlixNotificationService
         embed: true
       - target: WeFlixDownloadsActivity
@@ -206,8 +206,8 @@ targets:
         product: Nuke
       - package: Nuke
         product: NukeUI
-      - package: WeFlixDirect
-        product: WeFlixDirect
+      - package: SiloDirect
+        product: SiloDirect
       - target: WeFlixTVTopShelf
         embed: true
 
@@ -259,8 +259,8 @@ targets:
         product: Nuke
       - package: Nuke
         product: NukeUI
-      - package: WeFlixDirect
-        product: WeFlixDirect
+      - package: SiloDirect
+        product: SiloDirect
 
   # Top Shelf extension: populates the Apple TV Home Screen with
   # Continue Watching / Next Up rows when the WeFlix app icon is

@@ -1,5 +1,5 @@
 @testable import WeFlix
-@_spi(Testing) @testable import WeFlixDirect
+@_spi(Testing) @testable import SiloDirect
 import XCTest
 
 // MARK: - Fixtures
@@ -7,13 +7,13 @@ import XCTest
 /// A status as the bundle publishes it, decoded from the contract's JSON.
 private func status(_ generation: Int = 1, reason: String = "not_enrolled", actions: [String] = [],
                     engine: String = "starting", facts: [String] = [], lowPower: Bool = false,
-                    path: String = "regular") -> WeFlixDirect.Status {
+                    path: String = "regular") -> SiloDirect.Status {
     let json = """
     {"generation":\(generation),"engine":"\(engine)","path":"\(path)","advice":"regular",\
     "advice_reason":"\(reason)","facts":[\(facts.map { "\"\($0)\"" }.joined(separator: ","))],\
     "low_power":\(lowPower),"actions":[\(actions.joined(separator: ","))]}
     """
-    return try! JSONDecoder().decode(WeFlixDirect.Status.self, from: Data(json.utf8))
+    return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
 }
 
 /// What `mediaTransport()` answers on an Automatic device with no path.
@@ -24,25 +24,25 @@ private func regularAdvice(_ reason: String = "path_unconfirmed") -> String {
 private let directAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
 
 /// A status with the direct path up.
-private func directStatus(_ generation: Int) -> WeFlixDirect.Status {
+private func directStatus(_ generation: Int) -> SiloDirect.Status {
     let json = """
     {"generation":\(generation),"engine":"active","path":"direct","advice":"direct",\
     "advice_reason":"","facts":[],"low_power":false,"actions":[]}
     """
-    return try! JSONDecoder().decode(WeFlixDirect.Status.self, from: Data(json.utf8))
+    return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
 }
 
 /// A Direct-only device, as the bundle reports it: enrolled or not, off the
 /// Local route and not refused, such a client is advised the direct path
 /// whatever path it has.
 private func directOnlyStatus(_ generation: Int, path: String, engine: String = "active", facts: [String] = [],
-                              actions: [String] = []) -> WeFlixDirect.Status {
+                              actions: [String] = []) -> SiloDirect.Status {
     let json = """
     {"generation":\(generation),"engine":"\(engine)","path":"\(path)","advice":"direct",\
     "advice_reason":"","facts":[\(facts.map { "\"\($0)\"" }.joined(separator: ","))],\
     "low_power":false,"actions":[\(actions.joined(separator: ","))]}
     """
-    return try! JSONDecoder().decode(WeFlixDirect.Status.self, from: Data(json.utf8))
+    return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
 }
 
 private let nodeKey = "nodekey:" + String(repeating: "ab", count: 32)
@@ -132,7 +132,7 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
     let log: CallLog
     let name: String
     private let lock = NSLock()
-    private var continuation: AsyncStream<WeFlixDirect.Status>.Continuation?
+    private var continuation: AsyncStream<SiloDirect.Status>.Continuation?
     private var ticketError: Error?
 
     init(log: CallLog = CallLog(), name: String = "engine") {
@@ -144,23 +144,23 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
 
     func failTickets(with error: Error) { lock.withLock { ticketError = error } }
 
-    func publish(_ status: WeFlixDirect.Status) {
+    func publish(_ status: SiloDirect.Status) {
         raise(status)
         lock.withLock { continuation }?.yield(status)
     }
 
     /// Makes `status` the engine's own without delivering it: what a call
     /// that raised an action leaves behind before the stream catches up.
-    func raise(_ status: WeFlixDirect.Status) { lock.withLock { latest = status } }
+    func raise(_ status: SiloDirect.Status) { lock.withLock { latest = status } }
 
-    func statuses() -> AsyncStream<WeFlixDirect.Status> {
-        let (stream, continuation) = AsyncStream.makeStream(of: WeFlixDirect.Status.self)
+    func statuses() -> AsyncStream<SiloDirect.Status> {
+        let (stream, continuation) = AsyncStream.makeStream(of: SiloDirect.Status.self)
         lock.withLock { self.continuation = continuation }
         return stream
     }
 
     func setCapability(_ document: String) async throws { log.add("\(name).capability \(document)") }
-    func setConnectionPath(_ path: WeFlixDirect.ConnectionPath) async { log.add("\(name).path \(path.rawValue)") }
+    func setConnectionPath(_ path: SiloDirect.ConnectionPath) async { log.add("\(name).path \(path.rawValue)") }
     /// Runs inside `setLocalRoute` before it lands.
     var duringLocalRoute: (@Sendable (Bool) async -> Void)?
 
@@ -175,13 +175,13 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
     }
 
     func enrollFailed(enrollID: String, code: String) async throws { log.add("\(name).failed \(enrollID) [\(code)]") }
-    func noteIntent(_ intent: WeFlixDirect.Intent) async { log.add("\(name).intent \(intent.rawValue)") }
+    func noteIntent(_ intent: SiloDirect.Intent) async { log.add("\(name).intent \(intent.rawValue)") }
 
-    private var latest: WeFlixDirect.Status?
+    private var latest: SiloDirect.Status?
     /// What `mediaTransport()` answers, as the bundle's JSON.
     var advice = #"{"media_transport":"regular","reason":"not_enrolled","stop":false}"#
     /// The executor and transport of the route `openPlan` answers with.
-    var routes: (executor: WeFlixDirect.PlanRoute.Executor, transport: WeFlixDirect.MediaTransport) = (.app, .regular)
+    var routes: (executor: SiloDirect.PlanRoute.Executor, transport: SiloDirect.MediaTransport) = (.app, .regular)
     var openError: Error?
     /// Runs inside `openPlan` before it answers.
     var duringOpen: (@Sendable () async -> Void)?
@@ -192,17 +192,17 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
     var bearers: [String: [String]] { lock.withLock { bearerHistory } }
     private var opens = 0
 
-    func status() async throws -> WeFlixDirect.Status { lock.withLock { latest } ?? defaultStatus }
+    func status() async throws -> SiloDirect.Status { lock.withLock { latest } ?? defaultStatus }
 
     var adviceError: Error?
     /// Runs inside `mediaTransport()` before it answers.
     var duringTransport: (@Sendable () async -> Void)?
 
-    func mediaTransport() async throws -> WeFlixDirect.TransportAdvice {
+    func mediaTransport() async throws -> SiloDirect.TransportAdvice {
         log.add("\(name).transport")
         await lock.withLock { duringTransport }?()
         if let error = lock.withLock({ adviceError }) { throw error }
-        return try JSONDecoder().decode(WeFlixDirect.TransportAdvice.self, from: Data(lock.withLock { advice }.utf8))
+        return try JSONDecoder().decode(SiloDirect.TransportAdvice.self, from: Data(lock.withLock { advice }.utf8))
     }
 
     /// The loopback URL a gateway route of the `n`th open serves its media on.
@@ -210,12 +210,12 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
         "http://127.0.0.1:5000/d/\(String(repeating: "0", count: 31))\(n)/api/v2/stream/session-1"
     }
 
-    func openPlan(_ plan: Data, authorization: WeFlixDirect.MediaAuthorization) async throws -> WeFlixDirect.PlanRoute {
+    func openPlan(_ plan: Data, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.PlanRoute {
         let planID = ((try? JSONSerialization.jsonObject(with: plan)) as? [String: Any])?["plan_id"] as? String ?? "plan-1"
         log.add("\(name).open \(planID)")
         await lock.withLock { duringOpen }?()
         if let error = lock.withLock({ openError }) { throw error }
-        let (executor, transport, n) = lock.withLock { () -> (WeFlixDirect.PlanRoute.Executor, WeFlixDirect.MediaTransport, Int) in
+        let (executor, transport, n) = lock.withLock { () -> (SiloDirect.PlanRoute.Executor, SiloDirect.MediaTransport, Int) in
             opens += 1
             return (routes.executor, routes.transport, opens)
         }
@@ -225,13 +225,13 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
         if executor == .gateway {
             lock.withLock { bearerHistory[handle] = [authorization.bearer] }
         }
-        return WeFlixDirect.PlanRoute(plan: opened, planID: planID, executor: executor, mediaTransport: transport,
+        return SiloDirect.PlanRoute(plan: opened, planID: planID, executor: executor, mediaTransport: transport,
                                     requireHTTP11: false, handle: handle)
     }
 
-    func closePlan(_ route: WeFlixDirect.PlanRoute) async { log.add("\(name).closePlan \(route.planID) \(route.handle)") }
+    func closePlan(_ route: SiloDirect.PlanRoute) async { log.add("\(name).closePlan \(route.planID) \(route.handle)") }
 
-    func updateAuthorization(_ route: WeFlixDirect.PlanRoute, _ authorization: WeFlixDirect.MediaAuthorization) async throws {
+    func updateAuthorization(_ route: SiloDirect.PlanRoute, _ authorization: SiloDirect.MediaAuthorization) async throws {
         await lock.withLock { duringAuthorization }?(authorization.bearer)
         lock.withLock { bearerHistory[route.handle, default: []].append(authorization.bearer) }
         log.add("\(name).authorization \(route.handle)")
@@ -241,7 +241,7 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
         log.add("\(name).dismiss \(actionID) \(planID ?? "-")")
     }
 
-    func recordReading(_ reading: WeFlixDirect.Reading) async throws {
+    func recordReading(_ reading: SiloDirect.Reading) async throws {
         log.add("\(name).reading \(reading.transport.rawValue) \(reading.kbps)kbps \(reading.bytes)B \(reading.ms)ms"
             + " lanes=\(reading.lanes) \(reading.source.rawValue) \(reading.httpProtocol.rawValue)"
             + " lower=\(reading.lowerBound) \(reading.sampleID)")
@@ -253,10 +253,10 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
     /// What the next calls of `openProbe` throw, one each.
     var probeErrors: [Error] = []
 
-    func openProbe(sizeBytes: Int64, authorization: WeFlixDirect.MediaAuthorization) async throws -> WeFlixDirect.ProbeRoute {
+    func openProbe(sizeBytes: Int64, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.ProbeRoute {
         log.add("\(name).probe \(sizeBytes)")
         if let error = lock.withLock({ probeErrors.isEmpty ? nil : probeErrors.removeFirst() }) { throw error }
-        return WeFlixDirect.ProbeRoute(url: URL(string: "http://127.0.0.1:5000/d/\(String(repeating: "1", count: 32))/api/v2/playback/bandwidth-probe")!)
+        return SiloDirect.ProbeRoute(url: URL(string: "http://127.0.0.1:5000/d/\(String(repeating: "1", count: 32))/api/v2/playback/bandwidth-probe")!)
     }
 
     func close() async {
@@ -428,7 +428,7 @@ final class DirectConnectionsCoordinatorTests: XCTestCase {
     }
 
     func testATicketForAnActionThatWasReplacedIsDropped() async {
-        engine.failTickets(with: WeFlixDirectError.native(#"{"code":"stale"}"#))
+        engine.failTickets(with: SiloDirectError.native(#"{"code":"stale"}"#))
         engine.publish(status(actions: [enrollAction()]))
         await settled({ self.engine.calls.count == 1 }, "the ticket is offered")
         for _ in 0..<20 { await Task.yield() }
@@ -436,7 +436,7 @@ final class DirectConnectionsCoordinatorTests: XCTestCase {
     }
 
     func testATicketTheBundleRefusesRetiresTheAction() async {
-        engine.failTickets(with: WeFlixDirectError.native(#"{"code":"invalid_argument","detail":"the ticket"}"#))
+        engine.failTickets(with: SiloDirectError.native(#"{"code":"invalid_argument","detail":"the ticket"}"#))
         engine.publish(status(actions: [enrollAction()]))
         await settled({ self.engine.calls.count == 2 }, "the action is retired")
         XCTAssertEqual(engine.calls.last, "failed e-1 []")
@@ -2173,7 +2173,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
 
     func testADirectOnlyDeviceWithoutAdviceIsToldToStop() async {
         await enroll()
-        engine.adviceError = WeFlixDirectError.native(#"{"code":"internal"}"#)
+        engine.adviceError = SiloDirectError.native(#"{"code":"internal"}"#)
         let automatic = await coordinator.transportAdvice(.advised)
         XCTAssertEqual(automatic, .transport(.regular))
 
@@ -2244,7 +2244,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
     /// does what it asks, so it is retired.
     func testAPlanTheDirectPathCannotCarryIsRefusedAndItsActionRetired() async throws {
         let held = try await open("plan-1")
-        engine.openError = WeFlixDirectError.native(#"{"code":"plan_not_runnable"}"#)
+        engine.openError = SiloDirectError.native(#"{"code":"plan_not_runnable"}"#)
         engine.duringOpen = { [engine] in
             engine?.raise(status(2, actions: [
                 replanAction(id: "p-1", plan: "plan-1"), replanAction(id: "p-2", plan: "plan-2"),
@@ -2309,7 +2309,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
     }
 
     func testAPlanThatCannotRunOnADirectOnlyDeviceStops() async throws {
-        engine.openError = WeFlixDirectError.native(#"{"code":"plan_not_runnable"}"#)
+        engine.openError = SiloDirectError.native(#"{"code":"plan_not_runnable"}"#)
         engine.duringOpen = { [engine] in engine?.raise(status(2, actions: [stopAction(id: "s-1", plan: "plan-1")])) }
         do {
             _ = try await coordinator.openPlan(serverPlan("plan-1"))
@@ -2513,7 +2513,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
         XCTAssertEqual(url.host, "127.0.0.1")
     }
 
-    private var notReady: Error { WeFlixDirectError.native(#"{"code":"not_ready"}"#) }
+    private var notReady: Error { SiloDirectError.native(#"{"code":"not_ready"}"#) }
 
     /// From a parked engine the engine's own wait ends just before the path
     /// comes up. The test waits for the path and asks once more.
@@ -2559,7 +2559,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
             }
         }
         for code in ["internal", "closed", "stale", "invalid_argument"] {
-            engine.probeErrors = [WeFlixDirectError.native(#"{"code":"\#(code)"}"#)]
+            engine.probeErrors = [SiloDirectError.native(#"{"code":"\#(code)"}"#)]
             await notStarted(code)
             XCTAssertTrue(engine.probeErrors.isEmpty, "the refusal was met")
         }
@@ -3250,7 +3250,7 @@ final class DirectConnectionsStartTests: XCTestCase {
         await settled({ self.coordinator.status?.generation == Int64(generation) }, "the status is read")
     }
 
-    private func directOnly(_ status: WeFlixDirect.Status) async {
+    private func directOnly(_ status: SiloDirect.Status) async {
         if coordinator.connectionPath != .directOnly { await coordinator.setConnectionPath(.directOnly) }
         engine.publish(status)
         await settled({ self.coordinator.status?.generation == status.generation }, "the status is read")

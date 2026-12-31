@@ -1,6 +1,6 @@
 import Foundation
 import os
-import WeFlixDirect
+import SiloDirect
 
 /// How an account's media may reach this device. Every account is Automatic:
 /// a start takes the direct path when there is one, unless the regular path
@@ -11,7 +11,7 @@ enum DirectConnectionPath: String, Sendable {
     case automatic
     case directOnly = "direct_only"
 
-    var engineValue: WeFlixDirect.ConnectionPath {
+    var engineValue: SiloDirect.ConnectionPath {
         self == .directOnly ? .directOnly : .automatic
     }
 }

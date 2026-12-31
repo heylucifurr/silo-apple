@@ -25,7 +25,7 @@ struct WeFlixControlTargetPickerView: View {
             foundList
                 .weFlixSheetBackground()
                 .statusColumnSheetWidth()
-                .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .castPickerPlayOnWeFlixTv))
+                .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .castPickerPlayOnSiloTv))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

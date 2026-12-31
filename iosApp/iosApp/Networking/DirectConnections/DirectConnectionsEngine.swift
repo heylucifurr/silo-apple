@@ -1,47 +1,47 @@
 import Foundation
-import WeFlixDirect
+import SiloDirect
 
-/// The part of the WeFlix Direct bundle's `WeFlixDirectClient` the app calls
+/// The part of the WeFlix Direct bundle's `SiloDirectClient` the app calls
 /// (contract v1 in the silo-direct repository). ``DirectConnectionsCoordinator``
 /// is the only caller; tests give it a fake.
 protocol DirectConnectionsEngine: Sendable {
     /// The current status first, then the newest after each change.
-    func statuses() -> AsyncStream<WeFlixDirect.Status>
+    func statuses() -> AsyncStream<SiloDirect.Status>
     /// Takes the capability document as fetched.
     func setCapability(_ document: String) async throws
-    func setConnectionPath(_ path: WeFlixDirect.ConnectionPath) async
+    func setConnectionPath(_ path: SiloDirect.ConnectionPath) async
     func setLocalRoute(_ active: Bool) async
     /// Answers an `enroll` action. Throws `.stale` when a newer one replaced it.
     func setTicket(enrollID: String, ticket: String, expiresAtUnixMs: Int64) async throws
     /// Answers an `enroll` action with the server's problem code, or an empty
     /// code when there was no answer.
     func enrollFailed(enrollID: String, code: String) async throws
-    func noteIntent(_ intent: WeFlixDirect.Intent) async
+    func noteIntent(_ intent: SiloDirect.Intent) async
     /// What the next start should name, and whether to send one at all. May
     /// wait a short time the bundle sets; on a Direct-only device it waits
     /// for enrollment and a ready path.
-    func mediaTransport() async throws -> WeFlixDirect.TransportAdvice
+    func mediaTransport() async throws -> SiloDirect.TransportAdvice
     /// Takes a `playback_plan` as received and returns the route to play it
     /// by. A Direct plan's media URLs come back as loopback URLs, and the
     /// gateway sends `authorization` on every request of the route.
-    func openPlan(_ plan: Data, authorization: WeFlixDirect.MediaAuthorization) async throws -> WeFlixDirect.PlanRoute
+    func openPlan(_ plan: Data, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.PlanRoute
     /// Ends the open `route` names, and no other.
-    func closePlan(_ route: WeFlixDirect.PlanRoute) async
+    func closePlan(_ route: SiloDirect.PlanRoute) async
     /// Gives a live open a new media authorization. Throws `.stale` when the
     /// route is no longer live.
-    func updateAuthorization(_ route: WeFlixDirect.PlanRoute, _ authorization: WeFlixDirect.MediaAuthorization) async throws
+    func updateAuthorization(_ route: SiloDirect.PlanRoute, _ authorization: SiloDirect.MediaAuthorization) async throws
     /// Retires an action the app declines, or one plan's entry of a
     /// `reopen_plans` action.
     func dismissAction(_ actionID: String, planID: String?) async throws
     /// The status now. An action a failed call raised is already in it.
-    func status() async throws -> WeFlixDirect.Status
+    func status() async throws -> SiloDirect.Status
     /// Takes a finished speed reading: a speed test's, or the answer to a
     /// `regular_sample` action.
-    func recordReading(_ reading: WeFlixDirect.Reading) async throws
+    func recordReading(_ reading: SiloDirect.Reading) async throws
     /// Waits for a direct path and returns the loopback URL of one speed
     /// test download of `sizeBytes`. Throws `.notReady` when no direct path
     /// came up, and at once while the Local route is in use.
-    func openProbe(sizeBytes: Int64, authorization: WeFlixDirect.MediaAuthorization) async throws -> WeFlixDirect.ProbeRoute
+    func openProbe(sizeBytes: Int64, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.ProbeRoute
     /// Answers a `regular_sample` action that produced no reading.
     func sampleFailed(sampleID: String) async throws
     /// Whether this client plays a gateway plan while the app is in the
@@ -52,7 +52,7 @@ protocol DirectConnectionsEngine: Sendable {
     func close() async
 }
 
-extension WeFlixDirectClient: DirectConnectionsEngine {}
+extension SiloDirectClient: DirectConnectionsEngine {}
 
 /// The server calls Direct connections needs, each made with the account's
 /// login session and a selected profile.

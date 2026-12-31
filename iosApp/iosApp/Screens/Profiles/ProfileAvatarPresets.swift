@@ -57,7 +57,7 @@ extension ProfileAvatarCatalog {
             ]),
             Category(id: "buildings", label: .profilesFarmBuildings, presets: [
                 Preset(id: "farm-barn", label: .profilesFarmBarn),
-                Preset(id: "farm-silo", label: .profilesFarmWeFlix),
+                Preset(id: "farm-silo", label: .profilesFarmSilo),
                 Preset(id: "farm-windmill", label: .profilesFarmWindmill),
                 Preset(id: "farm-farmhouse", label: .profilesFarmFarmhouse),
             ]),
