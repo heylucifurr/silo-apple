@@ -107,6 +107,22 @@ final class PrimaryMenuProjectionTests: XCTestCase {
         XCTAssertNil(MainTabView.barRoot(forLibrary: 99, in: bar, libraries: libraries))
     }
 
+    /// A sixth tab would fold Requests under More, so Calendar makes way.
+    @MainActor
+    func testCalendarLeavesAFullPhoneBarSoRequestsKeepsItsTab() {
+        let five: [MainTabDestination] = [
+            .app(.home), .libraryCategory(.movies), .libraryCategory(.series), .app(.recommendations), .app(.requests),
+        ]
+        var six = five
+        six.insert(.app(.calendar), at: 4)
+        XCTAssertEqual(MainTabView.keepingRequestsOnTheBar(six).map(\.id), five.map(\.id))
+
+        let withCalendar: [MainTabDestination] = [
+            .app(.home), .libraryCategory(.movies), .libraryCategory(.series), .app(.calendar), .app(.requests),
+        ]
+        XCTAssertEqual(MainTabView.keepingRequestsOnTheBar(withCalendar).map(\.id), withCalendar.map(\.id))
+    }
+
     /// The bar trades Downloads for Requests, so an offline launch pushes it.
     @MainActor
     func testOfflineLaunchPushesDownloadsWithoutADownloadsTab() {

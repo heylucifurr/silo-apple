@@ -875,6 +875,9 @@ struct MainTabView: View {
            !destinations.contains(where: { $0.id == .app(.requests) }) {
             destinations.append(.app(.requests))
         }
+        if !usesSidebarCapableIdiom || hSize == .compact {
+            destinations = Self.keepingRequestsOnTheBar(destinations)
+        }
         #else
         // The Mac sidebar keeps Downloads, and adds its own Requests row.
         if DownloadManager.shared.showsDownloads,
@@ -886,6 +889,15 @@ struct MainTabView: View {
     }
 
     #if os(iOS)
+    /// A phone's bar holds five tabs and folds the rest under More, which
+    /// would hide Requests. Calendar gives up its place instead: it opens
+    /// from the profile menu, which lists every page without a tab.
+    static func keepingRequestsOnTheBar(_ destinations: [MainTabDestination]) -> [MainTabDestination] {
+        guard destinations.count > 5,
+              destinations.contains(where: { $0.id == .app(.requests) }) else { return destinations }
+        return destinations.filter { $0.id != .app(.calendar) }
+    }
+
     /// Whether the sidebar is up and lists more than the bar does. iPadOS
     /// promotes the last sidebar group into an extra tab unless we remove the
     /// sidebar destinations when the bar moves to the top.
