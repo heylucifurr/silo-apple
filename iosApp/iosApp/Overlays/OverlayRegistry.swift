@@ -277,9 +277,8 @@ private extension OverlayRegistry {
         score.map { "\(mark) \($0)" }
     }
 
-    /// A rating badge, in the top-right corner as the web places it. The
-    /// watch-status indicator keeps the corner's very tip on a poster, so the
-    /// badge starts just to its left.
+    /// A rating badge, in the top-right corner. The watch-status indicator
+    /// steps aside for it.
     static func rating(
         _ id: OverlayId,
         mark: String,
@@ -442,7 +441,7 @@ private extension OverlayRegistry {
     static let ribbons: [OverlayDef] = [
         OverlayDef(
             id: .showStatus,
-            defaultPosition: .rightEdge,
+            defaultPosition: .topRight,
             defaultEnabled: false,
             iconId: .tv,
             iconCapable: true,
@@ -451,7 +450,7 @@ private extension OverlayRegistry {
         ),
         OverlayDef(
             id: .imdbTop250,
-            defaultPosition: .rightEdge,
+            defaultPosition: .topRight,
             defaultEnabled: false,
             iconId: .ribbon,
             defaultAccent: "#f5c518",
@@ -463,7 +462,7 @@ private extension OverlayRegistry {
         ),
         OverlayDef(
             id: .rtCertifiedFresh,
-            defaultPosition: .rightEdge,
+            defaultPosition: .topRight,
             defaultEnabled: false,
             defaultAccent: "#fa320a",
             // Same rule as the rating badges: the source's text mark, no artwork.

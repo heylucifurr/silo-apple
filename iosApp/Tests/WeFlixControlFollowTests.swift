@@ -17,7 +17,7 @@ final class WeFlixControlFollowTests: XCTestCase {
         _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
         let prior = ServerRegistry.shared.activeServerId, serverId = serverId
         addTeardownBlock { @MainActor in
-            UserDefaults.standard.removeObject(forKey: "silocontrol.lastTarget")
+            UserDefaults.standard.removeObject(forKey: "weflixcontrol.lastTarget")
             if let prior, ServerRegistry.shared.entry(with: prior) != nil { _ = await ServerRegistry.shared.switchTo(serverId: prior) }
             _ = await ServerRegistry.shared.remove(serverId: serverId)
         }
@@ -291,7 +291,7 @@ final class WeFlixControlFollowTests: XCTestCase {
 
     /// The TV that a later launch of the app would go back to.
     private var remembered: String? {
-        UserDefaults.standard.data(forKey: "silocontrol.lastTarget")
+        UserDefaults.standard.data(forKey: "weflixcontrol.lastTarget")
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["id"] as? String
     }
 

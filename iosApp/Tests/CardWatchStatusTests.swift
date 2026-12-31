@@ -52,6 +52,56 @@ final class CardWatchStatusTests: XCTestCase {
         }
     }
 
+    /// weflix shows ratings in the top-right corner, also when the server
+    /// stores them as `right-edge`, and the watched check makes way for them.
+    func testRatingStoredOnTheRightEdgeTakesTheCornerFromTheWatchedCheck() throws {
+        let prefs = OverlaySchema.parse(
+            #"{"version":2,"preset":"classic","order":[],"items":{"rating_tmdb":{"enabled":true,"position":"right-edge"}}}"#
+        )
+        let rated = CardOverlays(data: OverlayData(ratingTmdb: 9.1), played: true, episodesLeft: 3, prefs: prefs)
+        XCTAssertFalse(rated.contents.played)
+        XCTAssertNil(rated.contents.episodesLeft)
+        // The corner stays the ratings' on a title that has none.
+        XCTAssertTrue(CardOverlays(data: OverlayData(year: 2024), played: true, prefs: prefs).contents.isEmpty)
+        // With badges off, the check is back.
+        XCTAssertTrue(CardOverlays(data: nil, played: true, prefs: prefs).contents.played)
+
+        let width = 185, height = 278
+        let image = try XCTUnwrap(ImageRenderer(
+            content: CardBadgeLayers(contents: rated.contents).frame(width: CGFloat(width), height: CGFloat(height))
+        ).cgImage)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var columns: [Int] = [], rows: [Int] = []
+        withExtendedLifetime(context) {
+            for y in 0..<height {
+                for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 100 {
+                    columns.append(x)
+                    rows.append(y)
+                }
+            }
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(columns.max()), width - 14, "The rating belongs against the right inset")
+        XCTAssertGreaterThan(try XCTUnwrap(columns.min()), width / 3)
+        XCTAssertLessThan(try XCTUnwrap(rows.max()), height / 4, "The rating belongs in the top corner")
+
+        let card = ZStack {
+            LinearGradient(colors: [.indigo, .black], startPoint: .top, endPoint: .bottom)
+            CardBadgeLayers(contents: rated.contents)
+        }
+        .frame(width: CGFloat(width), height: CGFloat(height))
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        let attachment = XCTAttachment(image: UIImage(cgImage: try XCTUnwrap(renderer.cgImage)))
+        attachment.name = "rating-top-right"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testDetailEpisodeWatchedCheckUsesEmeraldAtPhysicalTopRight() throws {
         let episodeJSON = #"{"content_id":"episode-1","season_number":1,"episode_number":1,"title":"Pilot","runtime":42,"user_data":{"played":true}}"#
         let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(episodeJSON.utf8))

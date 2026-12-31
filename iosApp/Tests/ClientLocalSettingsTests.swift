@@ -65,11 +65,11 @@ final class ClientLocalSettingsTests: XCTestCase {
         let key = "ios.nav.showAudiobooks.test-server.test-profile"
 
         let settings = AppNavPreferences(defaults: defaults, storageKey: { key })
-        XCTAssertTrue(settings.showAudiobooks, "manifest rev 37 defaults audiobook navigation to on")
-        settings.setShowAudiobooks(false)
+        XCTAssertFalse(settings.showAudiobooks, "weflix keeps audiobooks opt-in, because it hides the switch")
+        settings.setShowAudiobooks(true)
 
         let restored = AppNavPreferences(defaults: defaults, storageKey: { key })
-        XCTAssertFalse(restored.showAudiobooks)
+        XCTAssertTrue(restored.showAudiobooks)
         XCTAssertTrue(defaults.containsObject(forKey: key))
     }
 

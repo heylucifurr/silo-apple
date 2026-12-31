@@ -423,7 +423,7 @@ final class SettingsRedesignTests: XCTestCase {
             clientFamily: "mobile",
             localAccountId: "6F9619FF-8B86-D011-B42D-00C04FC964FF"
         )
-        let cacheKey = identity.accountScopedKey("silo.uiCustomization", suffix: identity.clientFamily)
+        let cacheKey = identity.accountScopedKey(UICustomizationPreferences.cachePrefix, suffix: identity.clientFamily)
         let transport = FakeUICustomizationTransport(
             rows: [
                 try .init(.uiCardPresentation, .profileDevice, encoding: CardPresentationPreference(posterSize: .compact)),
@@ -470,7 +470,7 @@ final class SettingsRedesignTests: XCTestCase {
             clientFamily: "mobile",
             localAccountId: "6F9619FF-8B86-D011-B42D-00C04FC964FF"
         )
-        let cacheKey = identity.accountScopedKey("silo.uiCustomization", suffix: identity.clientFamily)
+        let cacheKey = identity.accountScopedKey(UICustomizationPreferences.cachePrefix, suffix: identity.clientFamily)
         let transport = FakeUICustomizationTransport(
             rows: [
                 try .init(.uiCardPresentation, .profileDevice, encoding: CardPresentationPreference(posterSize: .compact)),
@@ -553,7 +553,7 @@ final class SettingsRedesignTests: XCTestCase {
             clientFamily: "tv",
             localAccountId: "6F9619FF-8B86-D011-B42D-00C04FC964FF"
         )
-        let cacheKey = identity.accountScopedKey("silo.uiCustomization", suffix: identity.clientFamily)
+        let cacheKey = identity.accountScopedKey(UICustomizationPreferences.cachePrefix, suffix: identity.clientFamily)
         let transport = FakeUICustomizationTransport(
             rows: [
                 try .init(.uiCardPresentation, .profileDevice, encoding: CardPresentationPreference(posterSize: .compact)),

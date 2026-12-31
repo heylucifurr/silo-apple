@@ -5,7 +5,7 @@ import UIKit
 #endif
 
 /// Renders the enabled overlay badges for an item where the profile's prefs
-/// place them: the four corners and a rail centred on each side edge. Designed to layer over a card's artwork, under
+/// place them: the four corners and a rail centred on the left edge. Designed to layer over a card's artwork, under
 /// any focus chrome. Watch status also appears when profile badges are off.
 ///
 /// The layout rules are the web's (`web/src/components/overlays/CardOverlays.tsx`
@@ -14,8 +14,8 @@ import UIKit
 ///
 /// - A corner draws at most three badges and a rail four; the rest are
 ///   dropped rather than overlapping.
-/// - `CardWatchStatus` keeps the very tip of the top-right corner; badges
-///   placed there start to its left, and the top row leaves room for it.
+/// - `CardWatchStatus` shows in the top-right corner only when the settings
+///   place no badge there; the top row leaves room for it.
 /// - A filled badge on a rail is a tab, flush against the card edge.
 /// - The bottom corners share the bottom edge row by row.
 /// - The `band` preset draws each edge's badges as one strip over a scrim.
@@ -68,6 +68,10 @@ struct CardOverlays: View {
     /// contents, whatever else is known about their titles.
     var contents: CardBadgeLayers.Contents {
         let preset = OverlayPresets.preset(prefs.preset).applying(prefs.style)
+        // The watch status steps aside whenever the settings place a badge in
+        // the top-right corner, even one this title has no value for, as on
+        // the web. The card's accessibility label still says it is watched.
+        let cornerTaken = data != nil && !OverlayRegistry.enabled(at: .topRight, in: prefs).isEmpty
         return CardBadgeLayers.Contents(
             preset: prefs.preset,
             style: prefs.style,
@@ -76,9 +80,8 @@ struct CardOverlays: View {
             bottomLeft: resolve(.bottomLeft, preset: preset, limit: Self.maxBadgesPerCorner),
             bottomRight: resolve(.bottomRight, preset: preset, limit: Self.maxBadgesPerCorner),
             leftRail: resolve(.leftEdge, preset: preset, limit: Self.maxBadgesPerRail),
-            rightRail: resolve(.rightEdge, preset: preset, limit: Self.maxBadgesPerRail),
-            played: played,
-            episodesLeft: episodesLeft,
+            played: cornerTaken ? false : played,
+            episodesLeft: cornerTaken ? nil : episodesLeft,
             variant: variant,
             hasProgressBar: hasProgressBar
         )
@@ -105,7 +108,6 @@ struct CardBadgeLayers: View {
         fileprivate let bottomLeft: [ResolvedBadge]
         fileprivate let bottomRight: [ResolvedBadge]
         fileprivate let leftRail: [ResolvedBadge]
-        fileprivate let rightRail: [ResolvedBadge]
         let played: Bool
         let episodesLeft: Int?
         let variant: CardOverlays.Variant
@@ -113,7 +115,7 @@ struct CardBadgeLayers: View {
 
         var isEmpty: Bool {
             !played && episodesLeft == nil && topLeft.isEmpty && topRight.isEmpty && bottomLeft.isEmpty && bottomRight.isEmpty
-                && leftRail.isEmpty && rightRail.isEmpty
+                && leftRail.isEmpty
         }
     }
 
@@ -153,12 +155,6 @@ struct CardBadgeLayers: View {
                         .frame(maxWidth: railWidth, alignment: .leading)
                         .padding(.leading, railInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                }
-                if !contents.rightRail.isEmpty {
-                    BadgeStack(badges: contents.rightRail, alignment: .trailing, context: context, rail: flushRails ? .right : nil)
-                        .frame(maxWidth: railWidth, alignment: .trailing)
-                        .padding(.trailing, railInset)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }
                 if !contents.bottomLeft.isEmpty || !contents.bottomRight.isEmpty {
                     if band {
@@ -220,23 +216,22 @@ struct CardBadgeLayers: View {
         } else {
             // Reserve the actual localized count first. Each badge can use
             // the remaining width without moving either corner down.
-            // Two filled corners share what the status leaves.
-            let statusWidth = hasStatus
-                ? 3 + metrics.maxWidth(played: contents.played, episodesLeft: contents.episodesLeft)
-                : inset
-            let room = artwork.width - inset - statusWidth
-            let sharesRow = !left.isEmpty && !right.isEmpty
-            let badgeRoom: CGFloat? = sharesRow ? (room - 3) / 2 : (hasStatus ? room : nil)
-            HStack(alignment: .top, spacing: 3) {
+            // Badges on the right are never beside the status (`contents`).
+            HStack(alignment: .top, spacing: hasStatus ? 3 : gap) {
                 if !left.isEmpty {
-                    BadgeStack(badges: left, alignment: .leading, context: context, statusRoom: badgeRoom)
+                    BadgeStack(
+                        badges: left, alignment: .leading, context: context,
+                        statusRoom: hasStatus
+                            ? artwork.width - inset - 3 - metrics.maxWidth(played: contents.played, episodesLeft: contents.episodesLeft)
+                            : nil
+                    )
                         .padding([.top, .leading], inset)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
                 if !right.isEmpty {
-                    BadgeStack(badges: right, alignment: .trailing, context: context, statusRoom: badgeRoom)
+                    BadgeStack(badges: right, alignment: .trailing, context: context)
                         .padding(.top, inset)
-                        .padding(.leading, sharesRow ? 0 : inset)
+                        .padding(.leading, left.isEmpty ? inset : 0)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                 }
                 if hasStatus { status.layoutPriority(1) }

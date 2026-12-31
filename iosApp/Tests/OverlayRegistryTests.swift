@@ -62,10 +62,10 @@ final class OverlayRegistryTests: XCTestCase {
         XCTAssertTrue(OverlayRegistry.formatLines(for: .studio, data: OverlayData(studio: "Studio One")).isEmpty)
     }
 
-    func testRatingsDefaultToTheTopRightCornerAndRibbonsToTheRightRail() throws {
+    func testRatingsAndRibbonsDefaultToTheTopRightCorner() throws {
         XCTAssertEqual(try def("rating_imdb").defaultPosition, .topRight)
         XCTAssertEqual(try def("rating_rt_audience").defaultPosition, .topRight)
-        XCTAssertEqual(try def("show_status").defaultPosition, .rightEdge)
+        XCTAssertEqual(try def("show_status").defaultPosition, .topRight)
     }
 
     func testValueKeysAreTheApiValuesNotTheLabels() throws {

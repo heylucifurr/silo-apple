@@ -104,15 +104,15 @@ final class MacSidebarSectionsTests: XCTestCase {
         XCTAssertNil(built.first?.title)
     }
 
-    /// A library row and its media-type group show the same symbol on every
-    /// surface (sidebars, the iPhone library menu, the Apple TV cascade).
+    /// Libraries carry their media type's symbol; the sidebar's movie and
+    /// series rows show weflix's bundled menu artwork instead.
     func testLibraryRowsUseMediaTypeIcons() {
         XCTAssertEqual(movies.navigationIcon, LibraryIcon.movies)
         XCTAssertEqual(series.navigationIcon, LibraryIcon.series)
         XCTAssertEqual(audiobooks.navigationIcon, LibraryIcon.audiobooks)
         let rows = sections(libraries: [movies, series, audiobooks], requests: false)
             .first { $0.id == .libraries }?.items ?? []
-        XCTAssertEqual(rows.map(\.icon), [movies, series, audiobooks].map(\.navigationIcon))
+        XCTAssertEqual(rows.map(\.icon), [MenuIconAsset.movies, MenuIconAsset.shows, LibraryIcon.audiobooks])
     }
 
     func testHighlightFollowsThePageInView() {

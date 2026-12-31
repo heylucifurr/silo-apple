@@ -11,7 +11,7 @@ final class OverlaySchemaTests: XCTestCase {
         return OverlaySchema.parse(#"{"version":2,"preset":"\#(preset)"\#(styleMember),"order":[],"items":{\#(items)}}"#)
     }
 
-    func testStoredTopRightDrawsInTheTopRightCorner() {
+    func testStoredTopRightAndRightEdgeDrawInTheTopRightCorner() {
         let prefs = parse(#"""
         "rating_imdb":{"enabled":true,"position":"top-right"},
         "rating_rt":{"enabled":true,"position":"right-edge"},
@@ -19,8 +19,7 @@ final class OverlaySchemaTests: XCTestCase {
         "year":{"enabled":true,"position":"nowhere"}
         """#)
         XCTAssertEqual(prefs.items[.ratingImdb]?.position, .topRight)
-        XCTAssertEqual(OverlayRegistry.enabled(at: .topRight, in: prefs).map(\.id), [.ratingImdb])
-        XCTAssertEqual(OverlayRegistry.enabled(at: .rightEdge, in: prefs).map(\.id), [.ratingRt])
+        XCTAssertEqual(OverlayRegistry.enabled(at: .topRight, in: prefs).map(\.id), [.ratingImdb, .ratingRt])
         XCTAssertEqual(OverlayRegistry.enabled(at: .leftEdge, in: prefs).map(\.id), [.showStatus])
         // An unknown position keeps the badge's default.
         XCTAssertEqual(prefs.items[.year]?.position, .bottomLeft)

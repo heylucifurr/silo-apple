@@ -136,6 +136,9 @@ final class PrimaryMenuProjectionTests: XCTestCase {
         XCTAssertFalse(try card("").isComingSoon)
         let owned = try card(#","availability":{"seasons":3},"anticipated_availability":"in_library""#)
         XCTAssertFalse(owned.isComingSoon)
-        XCTAssertEqual(try JSONDecoder().decode(SectionItem.self, from: JSONEncoder().encode(owned)), owned)
+        // The season-count object is dropped on the way to the cache; the state stays.
+        let cached = try JSONDecoder().decode(SectionItem.self, from: JSONEncoder().encode(owned))
+        XCTAssertEqual(cached.anticipatedState, "in_library")
+        XCTAssertFalse(cached.isComingSoon)
     }
 }

@@ -41,9 +41,9 @@ enum OverlayId: String, Hashable {
     case rtCertifiedFresh = "rt_certified_fresh"
 }
 
-/// Where a badge sits on the card: four corners and a rail centred on each
-/// side edge. The watch-status indicator (`CardWatchStatus`) keeps the very
-/// corner of a poster's top-right, so badges placed there stop short of it.
+/// Where a badge sits on the card: four corners and a rail centred on the
+/// left edge. The watch-status indicator (`CardWatchStatus`) steps aside on a
+/// card whose settings place a badge in the top-right corner.
 /// Mirrors `OVERLAY_POSITIONS` in `web/src/lib/overlays/types.ts`.
 enum OverlayPosition: String, Hashable {
     case topLeft = "top-left"
@@ -51,14 +51,16 @@ enum OverlayPosition: String, Hashable {
     case bottomLeft = "bottom-left"
     case bottomRight = "bottom-right"
     case leftEdge = "left-edge"
-    case rightEdge = "right-edge"
 
-    /// The position a stored document names. Documents written while the
-    /// top-right corner was reserved for watch status drew such a badge on the
-    /// right-edge rail; they now land in the corner they name, because that is
-    /// what the web writes and what the badge is for.
+    /// The position a stored document names. weflix draws no right-edge rail:
+    /// a badge stored there shows in the top-right corner, as on the web
+    /// (`parsePosition` in `web/src/lib/overlays/schema.ts`).
     init?(stored: String) {
-        self.init(rawValue: stored)
+        if stored == "right-edge" {
+            self = .topRight
+        } else {
+            self.init(rawValue: stored)
+        }
     }
 }
 
