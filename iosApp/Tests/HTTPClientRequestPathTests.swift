@@ -13,6 +13,7 @@ final class HTTPClientRequestPathTests: XCTestCase {
             "/api/v2",
             HTTPClient.refreshPath,
             ConnectionMonitor.healthPath,
+            APIv2Probe.brandingConfigurationPath,
         ] {
             XCTAssertTrue(HTTPClient.isWeFlixServerPath(path), path)
         }

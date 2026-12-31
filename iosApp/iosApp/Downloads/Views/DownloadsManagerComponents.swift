@@ -110,7 +110,7 @@ struct DownloadSectionHeader: View {
 // MARK: - Storage summary
 
 /// The storage card at the top of the Downloads Manager: a big "used of
-/// device" figure over a breakdown bar in the Silo wordmark's colors
+/// device" figure over a breakdown bar in the WeFlix wordmark's colors
 /// (series / movies / in progress / other).
 struct DownloadsStorageHeader: View {
     let used: Int64

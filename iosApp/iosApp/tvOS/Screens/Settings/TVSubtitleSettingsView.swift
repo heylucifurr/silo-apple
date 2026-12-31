@@ -1,65 +1,60 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Subtitles pane of tvOS Settings, rendered inline in the right pane of
-/// the two-pane `TVSettingsView`. Profile-wide prefs (language / behavior
-/// / forced / metadata language) save through the `ProfilePrefsEditor`
-/// `set…` methods their controls call; the appearance block writes a
-/// profile value, or this Apple TV's own while its override is on.
+/// The Subtitles pane's controls. Their live preview stays docked in the right
+/// column of `TVSettingsView`, so every change shows without scrolling back up.
 struct TVSubtitleSettingsPane: View {
     @Bindable var viewModel: SettingsViewModel
+    @Binding var previewRange: SubtitleDynamicRange
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
-    /// The app language, so a switch re-renders the labels.
+    let presentResetConfirmation: () -> Void
+
     @Environment(\.locale) private var locale
-    @State private var showResetConfirmation = false
-    @State private var previewRange: SubtitleDynamicRange = .sdr
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            profileSection
-            if AICapabilities.shared.metadataEnabled {
-                metadataLanguageSection
-            }
+            tracksSection
             appearanceSection
-            if viewModel.offersSubtitleBrightness {
-                brightnessSection
+
+            if !viewModel.subtitleMatchesSystemAppearance {
+                if viewModel.offersSubtitleBrightness {
+                    brightnessSection
+                }
+                scopeAndResetSection
             }
-        }
-        .alert(Text(.settingsSubtitlesResetTitleApple), isPresented: $showResetConfirmation) {
-            Button(.settingsSubtitlesResetConfirm, role: .destructive) {
-                Task { await viewModel.setSubtitleAppearance(.default) }
-            }
-            Button(.commonCancel, role: .cancel) {}
-        } message: {
-            Text(viewModel.subtitleUsesDeviceAppearanceOverride
-                 ? LocalizedStringResource.settingsSubtitlesResetMessageAppleTv
-                 : .settingsSubtitlesResetMessageProfile)
         }
     }
 
-    // MARK: - Sections
+    // MARK: - Tracks (profile-backed)
 
     @ViewBuilder
-    private var profileSection: some View {
+    private var tracksSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderProfile)
 
-        TVSettingsPickerRow(
-            title: .settingsControlLanguage,
-            value: TVSettingsOptions.label(
-                for: viewModel.prefs.subtitleLanguage,
-                in: TVSettingsOptions.subtitleLanguage(viewModel.subtitleLanguageOptions, language: AppLanguage.language(of: locale))
+        pickerRow(
+            .settingsControlLanguage,
+            focus: .top,
+            selection: Binding(
+                get: { viewModel.prefs.subtitleLanguage },
+                set: { value in Task { await viewModel.prefs.setSubtitleLanguage(value) } }
             )
-        ) { showPicker(.language) }
-        .focused(detailFocus, equals: .top)
-        .disabled(viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance)
+        ) {
+            TVSettingsOptions.subtitleLanguage(viewModel.subtitleLanguageOptions, language: AppLanguage.language(of: locale))
+        }
+        .disabled(tracksDisabled)
+        .opacity(tracksDisabled ? 0.45 : 1)
 
-        TVSettingsPickerRow(
+        TVSettingsSegmentedCycleRow(
             title: .settingsControlBehavior,
-            value: TVSettingsOptions.label(for: viewModel.prefs.subtitleMode, in: TVSettingsOptions.subtitleMode)
-        ) { showPicker(.mode) }
+            options: subtitleModeOptions,
+            selection: SubtitleMode(rawValue: viewModel.prefs.subtitleMode) ?? .auto
+        ) { mode in
+            Task { await viewModel.prefs.setSubtitleMode(mode.rawValue) }
+        }
         .focused(detailFocus, equals: .subtitleBehavior)
-        .disabled(viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance)
+        .disabled(tracksDisabled)
+        .opacity(tracksDisabled ? 0.45 : 1)
 
         TVSettingsToggleRow(
             title: .settingsControlForced,
@@ -67,19 +62,29 @@ struct TVSubtitleSettingsPane: View {
         ) {
             Task { await viewModel.prefs.setShowForcedSubtitles(viewModel.prefs.showForcedSubtitles != "on") }
         }
-        .disabled(viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance)
+        .focused(detailFocus, equals: .subtitleForced)
+        .disabled(tracksDisabled)
+        .opacity(tracksDisabled ? 0.45 : 1)
 
-        if viewModel.subtitleMatchesSystemAppearance {
-            TVSettingsFooter(.settingsSubtitlesFollowsDevicePrefsAppleTv)
-        } else if viewModel.prefs.serverUpgradeRequired {
+        if viewModel.prefs.serverUpgradeRequired {
             TVSettingsWarningFooter(ProfilePrefsEditor.serverUpgradeMessage)
-        } else {
-            TVSettingsFooter(.settingsSubtitlesLanguageFooter)
-            if let overrideMessage = viewModel.prefs.subtitleProfileOverrideMessage {
-                TVSettingsFooter(.settingsSubtitlesOverrideActive(AppLanguage.string(overrideMessage, locale: locale)))
+        } else if let overrideMessage = viewModel.prefs.subtitleProfileOverrideMessage,
+                  !viewModel.subtitleMatchesSystemAppearance {
+            TVSettingsFooter(.settingsSubtitlesOverrideActive(AppLanguage.string(overrideMessage, locale: locale)))
+        }
+
+        if let state = viewModel.prefs.saveState,
+           !(viewModel.prefs.serverUpgradeRequired && state == .serverUpgradeRequired) {
+            switch state {
+            case .failed(let err):
+                TVSettingsWarningFooter(.settingsSubtitlesSaveFailed(AppLanguage.string(err, locale: locale)))
+            case .serverUpgradeRequired:
+                TVSettingsWarningFooter(ProfilePrefsEditor.serverUpgradeMessage)
+            case .saving, .saved, .held:
+                EmptyView()
             }
         }
-        prefSaveFooter
+
         if viewModel.prefs.hasHeldChanges {
             TVHeldSettingChangesRows(
                 retry: { await viewModel.prefs.retryHeldChanges() },
@@ -88,458 +93,238 @@ struct TVSubtitleSettingsPane: View {
         }
     }
 
-    @ViewBuilder
-    private var metadataLanguageSection: some View {
-        TVSettingsSectionHeader(.settingsSubtitlesTvHeaderMetadata)
-
-        TVSettingsPickerRow(
-            title: .settingsControlMetadataLanguage,
-            value: TVSettingsOptions.label(
-                for: viewModel.prefs.preferredMetadataLanguage,
-                in: TVSettingsOptions.metadataLanguage(viewModel.metadataLanguageOptions, language: AppLanguage.language(of: locale))
-            )
-        ) { showPicker(.metadataLanguage) }
-        .focused(detailFocus, equals: .subtitleMetadataLanguage)
-        .disabled(viewModel.prefs.serverUpgradeRequired)
-
-        TVSettingsFooter(.settingsMetadataLanguageNote)
+    private var tracksDisabled: Bool {
+        viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance
     }
+
+    // MARK: - Appearance
 
     @ViewBuilder
     private var appearanceSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderAppearance)
 
-        TVSettingsSubtitlePreview(
-            appearance: viewModel.effectiveSubtitleAppearance,
-            brightnessPercent: viewModel.effectiveSubtitleBrightness(for: previewRange)
-        )
-        .padding(.horizontal, 24)
-        .padding(.bottom, 8)
-
-        if !viewModel.subtitleMatchesSystemAppearance
-            && (
-                viewModel.subtitleAppearance.isLowLegibilityRisk
-                    || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk)
-            ) {
-            TVSettingsFooter(.settingsSubtitlesLowLegibility)
-        }
-
         TVSettingsToggleRow(
-            title: .settingsSubtitlesUseDeviceSettings,
+            title: .settingsSubtitlesUseSystemCaptions,
             isOn: viewModel.subtitleMatchesSystemAppearance
         ) {
-            let enabled = !viewModel.subtitleMatchesSystemAppearance
-            viewModel.setSubtitleMatchesSystemAppearance(enabled)
+            viewModel.setSubtitleMatchesSystemAppearance(!viewModel.subtitleMatchesSystemAppearance)
         }
         .focused(detailFocus, equals: .subtitleUseDeviceSettings)
 
-        TVSettingsToggleRow(
-            title: .settingsSubtitlesOnlyOnThisAppleTv,
-            isOn: viewModel.subtitleUsesDeviceAppearanceOverride
-        ) {
-            let enabled = !viewModel.subtitleUsesDeviceAppearanceOverride
-            Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
-        }
-        .disabled(viewModel.subtitleMatchesSystemAppearance)
+        if !viewModel.subtitleMatchesSystemAppearance {
+            pickerRow(
+                .settingsSubtitlesFontSize,
+                focus: .subtitleFontSize,
+                selection: appearanceEnumBinding(\.fontSize)
+            ) { TVSettingsOptions.subtitleSize }
 
-        TVSettingsNestedGroup(
-            enabled: appearanceEditable,
-            disabledHint: .settingsSubtitlesUseDeviceSettingsLockedHint
-        ) {
-            pickerRow(.settingsSubtitlesFontSize, options: TVSettingsOptions.subtitleSize,
-                      selection: viewModel.subtitleAppearance.fontSize.rawValue, kind: .fontSize)
-            pickerRow(.settingsSubtitlesFontFamily, options: TVSettingsOptions.fontFamily,
-                      selection: viewModel.subtitleAppearance.fontFamily.rawValue, kind: .fontFamily)
-            pickerRow(.settingsSubtitlesFontColor, options: TVSettingsOptions.fontColor,
-                      selection: viewModel.subtitleAppearance.fontColor.lowercased(), kind: .fontColor)
+            pickerRow(
+                .settingsSubtitlesFontFamily,
+                focus: .subtitleFontFamily,
+                selection: appearanceEnumBinding(\.fontFamily)
+            ) { TVSettingsOptions.fontFamily }
+
+            TVSettingsSwatchRow(
+                title: .settingsSubtitlesFontColor,
+                colors: SubtitleAppearance.fontColors,
+                selectedHex: viewModel.subtitleAppearance.fontColor
+            ) {
+                presentPicker(TVSettingsPickerRequest(
+                    title: .settingsSubtitlesFontColor,
+                    options: TVSettingsOptions.colorOptions(
+                        SubtitleAppearance.fontColors,
+                        including: viewModel.subtitleAppearance.fontColor
+                    ),
+                    selection: appearanceStringBinding(\.fontColor)
+                ))
+            }
+            .focused(detailFocus, equals: .subtitleFontColor)
 
             if viewModel.offersSubtitleTextOpacity {
-                TVSettingsPickerRow(
+                TVSettingsMeterRow(
                     title: .settingsSubtitlesTextOpacity,
-                    value: .verbatim(LocaleFormat.percent(viewModel.subtitleAppearance.textOpacity))
+                    value: viewModel.subtitleAppearance.textOpacity,
+                    range: 1...100
                 ) {
-                    guard appearanceEditable else { return }
-                    showPicker(.textOpacity)
+                    presentPicker(TVSettingsPickerRequest(
+                        title: .settingsSubtitlesTextOpacity,
+                        options: TVSettingsOptions.textOpacity(current: viewModel.subtitleAppearance.textOpacity),
+                        selection: textOpacityBinding
+                    ))
                 }
                 .focused(detailFocus, equals: .subtitleTextOpacity)
             }
 
+            pickerRow(
+                .settingsSubtitlesBackgroundStyle,
+                focus: .subtitleBackgroundStyle,
+                selection: backgroundStyleBinding
+            ) {
+                SubtitleBackgroundStylePreset.selectableCases.map {
+                    TVSettingsOption(id: $0.rawValue, label: $0.labelResource)
+                }
+            }
+
+            if viewModel.subtitleAppearance.backgroundStyle == .box {
+                TVSettingsMeterRow(
+                    title: .settingsSubtitlesBackgroundOpacity,
+                    value: viewModel.subtitleAppearance.backgroundOpacity,
+                    range: 0...100
+                ) {
+                    presentPicker(TVSettingsPickerRequest(
+                        title: .settingsSubtitlesBackgroundOpacity,
+                        options: TVSettingsOptions.backgroundOpacity(current: viewModel.subtitleAppearance.backgroundOpacity),
+                        selection: backgroundOpacityBinding
+                    ))
+                }
+                .focused(detailFocus, equals: .subtitleBackgroundOpacity)
+
+                TVSettingsSwatchRow(
+                    title: .settingsSubtitlesBackgroundColor,
+                    colors: SubtitleAppearance.backgroundColors,
+                    selectedHex: viewModel.subtitleAppearance.backgroundColor
+                ) {
+                    presentPicker(TVSettingsPickerRequest(
+                        title: .settingsSubtitlesBackgroundColor,
+                        options: TVSettingsOptions.colorOptions(
+                            SubtitleAppearance.backgroundColors,
+                            including: viewModel.subtitleAppearance.backgroundColor
+                        ),
+                        selection: backgroundColorBinding
+                    ))
+                }
+                .focused(detailFocus, equals: .subtitleBackgroundColor)
+            }
+
             TVSettingsToggleRow(
                 title: .settingsSubtitlesTextOutline,
-                isOn: viewModel.subtitleAppearance.textOutline
+                isOn: viewModel.subtitleAppearance.hasOutline
             ) {
-                guard appearanceEditable else { return }
                 var next = viewModel.subtitleAppearance
-                next.textOutline.toggle()
+                next.hasOutline.toggle()
                 Task { await viewModel.setSubtitleAppearance(next) }
             }
+            .focused(detailFocus, equals: .subtitleTextOutline)
 
-            TVSettingsPickerRow(
-                title: .settingsSubtitlesOutlineColor,
-                value: viewModel.subtitleAppearance.textOutline
-                    ? TVSettingsOptions.label(
-                        for: viewModel.subtitleAppearance.textOutlineColor.lowercased(),
-                        in: TVSettingsOptions.outlineColor
-                    )
-                    : .verbatim("—")
-            ) {
-                guard appearanceEditable else { return }
-                showPicker(.outlineColor)
+            if viewModel.subtitleAppearance.hasOutline {
+                TVSettingsSwatchRow(
+                    title: .settingsSubtitlesOutlineColor,
+                    colors: SubtitleAppearance.outlineColors,
+                    selectedHex: viewModel.subtitleAppearance.textOutlineColor
+                ) {
+                    presentPicker(TVSettingsPickerRequest(
+                        title: .settingsSubtitlesOutlineColor,
+                        options: TVSettingsOptions.colorOptions(
+                            SubtitleAppearance.outlineColors,
+                            including: viewModel.subtitleAppearance.textOutlineColor
+                        ),
+                        selection: appearanceStringBinding(\.textOutlineColor)
+                    ))
+                }
+                .focused(detailFocus, equals: .subtitleOutlineColor)
             }
-            .focused(detailFocus, equals: .subtitleOutlineColor)
 
-            pickerRow(.settingsSubtitlesBackgroundStyle, options: TVSettingsOptions.backgroundStyle,
-                      selection: viewModel.subtitleAppearance.backgroundStyle.rawValue, kind: .backgroundStyle)
-
-            TVSettingsPickerRow(
-                title: .settingsSubtitlesBackgroundOpacity,
-                value: .verbatim(viewModel.subtitleAppearance.backgroundStyle == .box
-                    ? LocaleFormat.percent(viewModel.subtitleAppearance.backgroundOpacity)
-                    : "—")
-            ) {
-                guard appearanceEditable else { return }
-                showPicker(.backgroundOpacity)
+            TVSettingsSegmentedCycleRow(
+                title: .settingsSubtitlesPosition,
+                options: SubtitlePositionPreset.allCases.map {
+                    TVSegmentedOption(id: $0, label: $0.labelResource)
+                },
+                selection: viewModel.subtitleAppearance.position
+            ) { position in
+                var next = viewModel.subtitleAppearance
+                next.position = position
+                Task { await viewModel.setSubtitleAppearance(next) }
             }
-            .focused(detailFocus, equals: .subtitleBackgroundOpacity)
-
-            TVSettingsPickerRow(
-                title: .settingsSubtitlesBackgroundColor,
-                value: viewModel.subtitleAppearance.backgroundStyle == .box
-                    ? TVSettingsOptions.label(
-                        for: viewModel.subtitleAppearance.backgroundColor.lowercased(),
-                        in: TVSettingsOptions.backgroundColor
-                    )
-                    : .verbatim("—")
-            ) {
-                guard appearanceEditable else { return }
-                showPicker(.backgroundColor)
-            }
-            .focused(detailFocus, equals: .subtitleBackgroundColor)
-
-            pickerRow(.settingsSubtitlesPosition, options: TVSettingsOptions.position,
-                      selection: viewModel.subtitleAppearance.position.rawValue, kind: .position)
-
-            Button(.settingsSubtitlesResetAppearance, role: .destructive) {
-                guard appearanceEditable else { return }
-                showResetConfirmation = true
-            }
-            .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
+            .focused(detailFocus, equals: .subtitlePosition)
         }
-
-        TVSettingsFooter(.verbatim(appearanceFooterText))
     }
+
+    // MARK: - Brightness (rev 32+)
 
     @ViewBuilder
     private var brightnessSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderBrightness)
 
-        TVSettingsToggleRow(
-            title: .settingsSubtitlesOnlyOnThisAppleTv,
-            isOn: viewModel.subtitleUsesDeviceBrightnessOverride
+        brightnessRow(.settingsSubtitlesBrightnessSdr, range: .sdr, focus: .subtitleBrightnessSdr)
+        brightnessRow(.settingsSubtitlesBrightnessHdr, range: .hdr, focus: .subtitleBrightnessHdr)
+        brightnessRow(.settingsSubtitlesBrightnessDolbyVision, range: .dolbyVision, focus: .subtitleBrightnessDolbyVision)
+    }
+
+    private func brightnessRow(
+        _ title: LocalizedStringResource,
+        range: SubtitleDynamicRange,
+        focus: TVSettingsDetailFocus
+    ) -> some View {
+        TVSettingsMeterRow(
+            title: title,
+            value: viewModel.subtitleBrightness[range],
+            range: SubtitleBrightness.minPercent...SubtitleBrightness.maxPercent
         ) {
-            let enabled = !viewModel.subtitleUsesDeviceBrightnessOverride
-            Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+            previewRange = range
+            presentPicker(TVSettingsPickerRequest(
+                title: title,
+                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness[range]),
+                selection: brightnessBinding(for: range)
+            ))
         }
-        .disabled(viewModel.subtitleMatchesSystemAppearance)
-
-        TVSettingsNestedGroup(
-            enabled: appearanceEditable,
-            disabledHint: .settingsSubtitlesUseDeviceSettingsLockedHint
-        ) {
-            TVSettingsPickerRow(
-                title: .settingsSubtitlesBrightnessSdr,
-                value: .verbatim(LocaleFormat.percent(viewModel.subtitleBrightness.sdr))
-            ) {
-                guard appearanceEditable else { return }
-                previewRange = .sdr
-                showPicker(.brightnessSdr)
-            }
-            .focused(detailFocus, equals: .subtitleBrightnessSdr)
-
-            TVSettingsPickerRow(
-                title: .settingsSubtitlesBrightnessHdr,
-                value: .verbatim(LocaleFormat.percent(viewModel.subtitleBrightness.hdr))
-            ) {
-                guard appearanceEditable else { return }
-                previewRange = .hdr
-                showPicker(.brightnessHdr)
-            }
-            .focused(detailFocus, equals: .subtitleBrightnessHdr)
-
-            TVSettingsPickerRow(
-                title: .settingsSubtitlesBrightnessDolbyVision,
-                value: .verbatim(LocaleFormat.percent(viewModel.subtitleBrightness.dolbyVision))
-            ) {
-                guard appearanceEditable else { return }
-                previewRange = .dolbyVision
-                showPicker(.brightnessDolbyVision)
-            }
-            .focused(detailFocus, equals: .subtitleBrightnessDolbyVision)
-
-            Button(.settingsSubtitlesResetBrightness, role: .destructive) {
-                guard appearanceEditable else { return }
-                Task { await viewModel.setSubtitleBrightness(.default) }
-            }
-            .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
-        }
-
-        TVSettingsFooter(.verbatim(brightnessFooterText))
+        .focused(detailFocus, equals: focus)
     }
 
-    private var brightnessFooterText: String {
-        let source: LocalizedStringResource
-        if viewModel.subtitleMatchesSystemAppearance {
-            source = .settingsSubtitlesFollowsSystemAppearanceAppleTv
-        } else if viewModel.subtitleUsesDeviceBrightnessOverride {
-            source = .settingsSubtitlesBrightnessScopeDeviceOnlyAppleTv
-        } else {
-            source = .settingsSubtitlesBrightnessScopeProfile
-        }
-        return AppLanguage.string(source, locale: locale)
-            + " "
-            + AppLanguage.string(.settingsSubtitlesBrightnessFooter, locale: locale)
-    }
-
-    /// Appearance edits save for the profile, or for this Apple TV while its
-    /// override is on; only following the system captions locks them.
-    private var appearanceEditable: Bool {
-        !viewModel.subtitleMatchesSystemAppearance
-    }
-
-    private var appearanceFooterText: String {
-        let source: LocalizedStringResource
-        if viewModel.subtitleMatchesSystemAppearance {
-            source = .settingsSubtitlesFollowsSystemAppearanceAppleTv
-        } else if viewModel.subtitleUsesDeviceAppearanceOverride {
-            source = .settingsSubtitlesScopeDeviceOnlyAppleTv
-        } else {
-            source = .settingsSubtitlesScopeProfile
-        }
-        let authoredStyleBehavior: LocalizedStringResource = viewModel.subtitleMatchesSystemAppearance
-            ? .settingsSubtitlesAuthoredStyleSystem
-            : .settingsSubtitlesAuthoredStyle
-        return AppLanguage.string(source, locale: locale) + " " + AppLanguage.string(authoredStyleBehavior, locale: locale)
-    }
+    // MARK: - Unified Device Scope & Reset
 
     @ViewBuilder
-    private var prefSaveFooter: some View {
-        if let state = viewModel.prefs.saveState,
-           !(viewModel.prefs.serverUpgradeRequired && state == .serverUpgradeRequired) {
-            switch state {
-            case .saving:
-                TVSettingsFooter(.settingsSaving)
-            case .saved:
-                TVSettingsFooter(.settingsSubtitlesSaved)
-            case .failed(let err):
-                TVSettingsWarningFooter(.settingsSubtitlesSaveFailed(AppLanguage.string(err, locale: locale)))
-            case .serverUpgradeRequired:
-                TVSettingsWarningFooter(ProfilePrefsEditor.serverUpgradeMessage)
-            case .held:
-                // TVHeldSettingChangesRows below carries the message.
-                EmptyView()
+    private var scopeAndResetSection: some View {
+        TVSettingsToggleRow(
+            title: .settingsSubtitlesThisDeviceOnly,
+            isOn: viewModel.subtitleUsesDeviceOverride
+        ) {
+            let next = !viewModel.subtitleUsesDeviceOverride
+            Task { await viewModel.setUnifiedSubtitleDeviceOverrideEnabled(next) }
+        }
+        .focused(detailFocus, equals: .subtitleThisDeviceOnly)
+        .padding(.top, 14)
+
+        Button(action: presentResetConfirmation) {
+            HStack(spacing: 16) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 21, weight: .medium))
+                Text(.settingsSubtitlesResetStyle)
+                    .font(.system(size: 25, weight: .medium))
+                Spacer(minLength: 0)
             }
         }
+        .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
+        .focused(detailFocus, equals: .subtitleResetStyle)
     }
 
-    // MARK: - Rows
+    // MARK: - Pickers & Bindings
+
+    private var subtitleModeOptions: [TVSegmentedOption<SubtitleMode>] {
+        [
+            .init(id: .off, label: .optionsOff),
+            .init(id: .auto, label: .optionsAuto),
+            .init(id: .always, label: .diagnosticsCrashReportsAlways),
+        ]
+    }
 
     private func pickerRow(
         _ title: LocalizedStringResource,
-        options: [TVSettingsOption],
-        selection: String,
-        kind: PickerKind
+        focus: TVSettingsDetailFocus,
+        selection: Binding<String>,
+        options: @escaping () -> [TVSettingsOption]
     ) -> some View {
         TVSettingsPickerRow(
             title: title,
-            value: TVSettingsOptions.label(for: selection, in: options)
+            value: TVSettingsOptions.label(for: selection.wrappedValue, in: options())
         ) {
-            guard appearanceEditable else { return }
-            showPicker(kind)
+            presentPicker(TVSettingsPickerRequest(
+                title: title,
+                options: options(),
+                selection: selection,
+                subtitlePreviewAppearance: focus == .subtitleFontFamily ? viewModel.subtitleAppearance : nil
+            ))
         }
-        .focused(detailFocus, equals: kind.returnFocus)
-    }
-
-    // MARK: - Pickers
-
-    private func showPicker(_ kind: PickerKind) {
-        presentPicker(pickerRequest(for: kind))
-    }
-
-    private func pickerRequest(for kind: PickerKind) -> TVSettingsPickerRequest {
-        return switch kind {
-        case .language:
-            TVSettingsPickerRequest(
-                title: .settingsControlLanguage,
-                options: TVSettingsOptions.subtitleLanguage(viewModel.subtitleLanguageOptions, language: AppLanguage.language(of: locale)),
-                selection: Binding(
-                    get: { viewModel.prefs.subtitleLanguage },
-                    set: { value in Task { await viewModel.prefs.setSubtitleLanguage(value) } }
-                ),
-                returnFocus: kind.returnFocus
-            )
-        case .mode:
-            TVSettingsPickerRequest(
-                title: .settingsControlBehavior,
-                options: TVSettingsOptions.subtitleMode,
-                selection: Binding(
-                    get: { viewModel.prefs.subtitleMode },
-                    set: { value in Task { await viewModel.prefs.setSubtitleMode(value) } }
-                ),
-                returnFocus: kind.returnFocus
-            )
-        case .metadataLanguage:
-            TVSettingsPickerRequest(
-                title: .settingsControlMetadataLanguage,
-                options: TVSettingsOptions.metadataLanguage(viewModel.metadataLanguageOptions, language: AppLanguage.language(of: locale)),
-                selection: Binding(
-                    get: { viewModel.prefs.preferredMetadataLanguage },
-                    set: { value in Task { await viewModel.prefs.setPreferredMetadataLanguage(value) } }
-                ),
-                returnFocus: kind.returnFocus
-            )
-        case .fontSize:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesFontSize,
-                options: TVSettingsOptions.subtitleSize,
-                selection: appearanceEnumBinding(\.fontSize, SubtitleFontSizePreset.self),
-                returnFocus: kind.returnFocus
-            )
-        case .fontFamily:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesFontFamily,
-                options: TVSettingsOptions.fontFamily,
-                selection: appearanceEnumBinding(\.fontFamily, SubtitleFontFamilyPreset.self),
-                subtitlePreviewAppearance: viewModel.subtitleAppearance,
-                returnFocus: kind.returnFocus
-            )
-        case .fontColor:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesFontColor,
-                options: TVSettingsOptions.fontColor,
-                selection: appearanceStringBinding(\.fontColor),
-                returnFocus: kind.returnFocus
-            )
-        case .textOpacity:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesTextOpacity,
-                options: TVSettingsOptions.textOpacity(current: viewModel.subtitleAppearance.textOpacity),
-                selection: textOpacityBinding,
-                returnFocus: kind.returnFocus
-            )
-        case .outlineColor:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesOutlineColor,
-                options: TVSettingsOptions.outlineColor,
-                selection: outlineColorBinding,
-                returnFocus: kind.returnFocus
-            )
-        case .backgroundStyle:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesBackgroundStyle,
-                options: TVSettingsOptions.backgroundStyle,
-                selection: backgroundStyleBinding,
-                returnFocus: kind.returnFocus
-            )
-        case .backgroundOpacity:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesBackgroundOpacity,
-                options: TVSettingsOptions.backgroundOpacity(current: viewModel.subtitleAppearance.backgroundOpacity),
-                selection: backgroundOpacityBinding,
-                returnFocus: kind.returnFocus
-            )
-        case .backgroundColor:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesBackgroundColor,
-                options: TVSettingsOptions.backgroundColor,
-                selection: backgroundColorBinding,
-                returnFocus: kind.returnFocus
-            )
-        case .position:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesPosition,
-                options: TVSettingsOptions.position,
-                selection: appearanceEnumBinding(\.position, SubtitlePositionPreset.self),
-                returnFocus: kind.returnFocus
-            )
-        case .brightnessSdr:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesBrightnessSdr,
-                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness.sdr),
-                selection: brightnessBinding(for: .sdr),
-                returnFocus: kind.returnFocus
-            )
-        case .brightnessHdr:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesBrightnessHdr,
-                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness.hdr),
-                selection: brightnessBinding(for: .hdr),
-                returnFocus: kind.returnFocus
-            )
-        case .brightnessDolbyVision:
-            TVSettingsPickerRequest(
-                title: .settingsSubtitlesBrightnessDolbyVision,
-                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness.dolbyVision),
-                selection: brightnessBinding(for: .dolbyVision),
-                returnFocus: kind.returnFocus
-            )
-        }
-    }
-
-    enum PickerKind {
-        case language
-        case mode
-        case metadataLanguage
-        case fontSize
-        case fontFamily
-        case fontColor
-        case textOpacity
-        case outlineColor
-        case backgroundStyle
-        case backgroundOpacity
-        case backgroundColor
-        case position
-        case brightnessSdr
-        case brightnessHdr
-        case brightnessDolbyVision
-
-        var returnFocus: TVSettingsDetailFocus {
-            switch self {
-            case .language: .top
-            case .mode: .subtitleBehavior
-            case .metadataLanguage: .subtitleMetadataLanguage
-            case .fontSize: .subtitleFontSize
-            case .fontFamily: .subtitleFontFamily
-            case .fontColor: .subtitleFontColor
-            case .textOpacity: .subtitleTextOpacity
-            case .outlineColor: .subtitleOutlineColor
-            case .backgroundStyle: .subtitleBackgroundStyle
-            case .backgroundOpacity: .subtitleBackgroundOpacity
-            case .backgroundColor: .subtitleBackgroundColor
-            case .position: .subtitlePosition
-            case .brightnessSdr: .subtitleBrightnessSdr
-            case .brightnessHdr: .subtitleBrightnessHdr
-            case .brightnessDolbyVision: .subtitleBrightnessDolbyVision
-            }
-        }
-    }
-
-    // MARK: - Appearance bindings
-
-    /// Editing a setting that the current style ignores makes it take
-    /// effect ("touch it and it applies"): picking an outline color turns
-    /// the outline on, and picking a background color or opacity switches
-    /// the style to Box. Matches the player HUD's behavior.
-
-    private var outlineColorBinding: Binding<String> {
-        Binding(
-            get: { viewModel.subtitleAppearance.textOutlineColor.lowercased() },
-            set: { value in
-                var next = viewModel.subtitleAppearance
-                next.textOutlineColor = value
-                next.textOutline = true
-                Task { await viewModel.setSubtitleAppearance(next) }
-            }
-        )
+        .focused(detailFocus, equals: focus)
     }
 
     private var backgroundStyleBinding: Binding<String> {
@@ -611,8 +396,7 @@ struct TVSubtitleSettingsPane: View {
     }
 
     private func appearanceEnumBinding<Value>(
-        _ keyPath: WritableKeyPath<SubtitleAppearance, Value>,
-        _ type: Value.Type
+        _ keyPath: WritableKeyPath<SubtitleAppearance, Value>
     ) -> Binding<String> where Value: RawRepresentable, Value.RawValue == String {
         Binding(
             get: { viewModel.subtitleAppearance[keyPath: keyPath].rawValue },
@@ -634,6 +418,125 @@ struct TVSubtitleSettingsPane: View {
                 viewModel.updateSubtitleBrightness { $0[range] = percent }
             }
         )
+    }
+}
+
+// MARK: - Docked Live Subtitle Preview (Right Column on tvOS)
+
+/// Passive, non-focusable cinema preview docked beside the tvOS Subtitle
+/// controls so every style and brightness edit updates live on screen.
+struct TVDockedSubtitlePreviewCard: View {
+    let appearance: SubtitleAppearance
+    let offersBrightness: Bool
+    let brightnessPercent: Int
+    let previewRange: SubtitleDynamicRange
+    let isLowLegibility: Bool
+    let usesSystemCaptions: Bool
+
+    var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack(alignment: .top) {
+                ZStack {
+                    cinemaBackdrop
+                    TVSettingsSubtitlePreview(
+                        appearance: appearance,
+                        brightnessPercent: brightnessPercent,
+                        height: 230,
+                        showsBackdrop: false
+                    )
+                }
+                .frame(height: 230)
+                .clipped()
+
+                HStack(spacing: 8) {
+                    rangeIndicator
+                    Spacer(minLength: 8)
+                    if offersBrightness {
+                        Text(verbatim: LocaleFormat.percent(brightnessPercent))
+                            .font(.system(size: 16, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.weFlixSettingsTextPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                            }
+                    }
+                }
+                .padding(14)
+            }
+            .clipShape(cardShape)
+            .overlay {
+                cardShape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.5), radius: 22, y: 10)
+
+            if usesSystemCaptions {
+                Text(.settingsSubtitlesFollowsSystemAppearanceAppleTv)
+                    .font(.system(size: 17))
+                    .foregroundStyle(Color.weFlixSettingsTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            } else if isLowLegibility {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.weFlixSettingsDanger)
+                    Text(.settingsSubtitlesLowLegibility)
+                        .font(.system(size: 17))
+                        .foregroundStyle(Color.weFlixSettingsDanger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private var rangeIndicator: some View {
+        HStack(spacing: 4) {
+            ForEach(SubtitleDynamicRange.allCases) { range in
+                let isSelected = range == previewRange
+                Text(chipLabel(for: range))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.weFlixSettingsCanvas : Color.weFlixSettingsTextPrimary.opacity(0.72))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.white.opacity(0.94))
+                        }
+                    }
+            }
+        }
+        .padding(3)
+        .background(Color.black.opacity(0.64), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        }
+    }
+
+    private func chipLabel(for range: SubtitleDynamicRange) -> LocalizedStringResource {
+        switch range {
+        case .sdr: return .settingsSubtitlesPreviewSdr
+        case .hdr: return .settingsSubtitlesPreviewHdr
+        case .dolbyVision: return .settingsSubtitlesPreviewDolbyVision
+        }
+    }
+
+    private var cinemaBackdrop: some View {
+        let colors: [Color] = switch previewRange {
+        case .sdr:
+            [Color(red: 0.18, green: 0.21, blue: 0.27), Color(red: 0.05, green: 0.06, blue: 0.09)]
+        case .hdr:
+            [Color(red: 0.26, green: 0.30, blue: 0.38), Color(red: 0.04, green: 0.05, blue: 0.08)]
+        case .dolbyVision:
+            [Color(red: 0.28, green: 0.22, blue: 0.36), Color(red: 0.03, green: 0.03, blue: 0.06)]
+        }
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 #endif

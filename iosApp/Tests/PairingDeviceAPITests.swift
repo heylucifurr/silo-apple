@@ -113,7 +113,7 @@ final class PairingDeviceAPITests: XCTestCase {
         }
         let lookup = try await api().lookup(serverURL: server, bearer: "chosen", userCode: "ABCD-1234")
         XCTAssertEqual(lookup.matchCode, "warm pony")
-        XCTAssertEqual(lookup.serverName, "Silo")
+        XCTAssertEqual(lookup.serverName, "WeFlix")
         try await api().approve(serverURL: server, bearer: "chosen", userCode: "ABCD-1234")
 
         let requests = stub.requests

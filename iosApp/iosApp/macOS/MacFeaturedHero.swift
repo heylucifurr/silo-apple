@@ -1,5 +1,40 @@
-#if os(macOS)
 import SwiftUI
+
+/// Layout and timing metrics owned by `MacFeaturedHero` (also read by
+/// `ArtworkSurface` to size prefetched Home hero artwork).
+enum MacFeaturedHeroMetrics {
+    /// Share of the window's height Home's featured hero takes, within
+    /// web's limits (`HERO_BANNER_SIZE`: 66vh, 380–760 px), so the next row
+    /// stays in view.
+    static let windowFraction: CGFloat = 0.66
+    static let minHeight: CGFloat = 380
+    static let maxHeight: CGFloat = 760
+    /// The hero's title when it is drawn as text.
+    static let titleSize: CGFloat = 56
+    /// Widest the hero's title, metadata and synopsis column may grow.
+    static let textWidth: CGFloat = 768
+    /// Widest the hero's synopsis may grow.
+    static let overviewWidth: CGFloat = 672
+    static let overviewBottomPadding: CGFloat = 28
+    /// Space under the hero's buttons.
+    static let contentBottomPadding: CGFloat = 64
+    /// Distance of the slideshow counter from the hero's trailing and
+    /// bottom edges.
+    static let indicatorInset: CGFloat = 48
+    static let indicatorBottomInset: CGFloat = 32
+    static let progressRailWidth: CGFloat = 144
+    static let pauseButtonSize: CGFloat = 28
+    static let arrowSize: CGFloat = 36
+    /// Seconds a featured title stays up before the hero advances.
+    static let advanceSeconds: Double = 8
+    /// Seconds one title's backdrop takes to cross-fade into the next.
+    static let crossFadeSeconds: Double = 1
+
+    /// The featured hero's height in a window `windowHeight` tall.
+    static func height(forWindowHeight windowHeight: CGFloat) -> CGFloat {
+        min(maxHeight, max(minHeight, windowHeight * windowFraction))
+    }
+}
 
 /// Hero for a Home section the server marks as featured, laid out like the
 /// web app's `HeroBanner`.
@@ -45,13 +80,13 @@ struct MacFeaturedHero: View {
                 backdrop(for: item)
                 scrim
                 details(for: item)
-                    .padding(.bottom, WeFlixTheme.macHeroContentBottomPadding)
+                    .padding(.bottom, MacFeaturedHeroMetrics.contentBottomPadding)
             }
             .overlay(alignment: .bottomTrailing) {
                 if hasSeveralTitles {
                     slideIndicator
-                        .padding(.trailing, WeFlixTheme.macHeroIndicatorInset)
-                        .padding(.bottom, WeFlixTheme.macHeroIndicatorBottomInset)
+                        .padding(.trailing, MacFeaturedHeroMetrics.indicatorInset)
+                        .padding(.bottom, MacFeaturedHeroMetrics.indicatorBottomInset)
                 }
             }
             .overlay {
@@ -62,7 +97,7 @@ struct MacFeaturedHero: View {
             .frame(maxWidth: .infinity)
             // A share of the window, so the rows below stay in view.
             .containerRelativeFrame(.vertical) { length, _ in
-                WeFlixTheme.macHeroHeight(forWindowHeight: length)
+                MacFeaturedHeroMetrics.height(forWindowHeight: length)
             }
             .clipped()
             .onHover { isHovering = $0 }
@@ -96,7 +131,7 @@ struct MacFeaturedHero: View {
                 show(min(index, max(0, ids.count - 1)))
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Featured")
+            .accessibilityLabel(Text(.webHomeHeroEyebrow))
         }
     }
 
@@ -115,7 +150,7 @@ struct MacFeaturedHero: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
-        .animation(.easeInOut(duration: WeFlixTheme.macHeroCrossFadeSeconds), value: item.contentId)
+        .animation(.easeInOut(duration: MacFeaturedHeroMetrics.crossFadeSeconds), value: item.contentId)
         .accessibilityHidden(true)
     }
 
@@ -192,31 +227,35 @@ struct MacFeaturedHero: View {
             overview(for: item)
 
             HStack(spacing: WeFlixTheme.spacing) {
-                // A series has nothing to play directly; More Info opens it.
-                if WeFlixMediaType.isDirectlyPlayable(item.type) {
+                // A series has nothing to play directly, and a curated title the
+                // library lacks has nothing to play at all; its badge carries
+                // the state and More Info opens its page.
+                if !item.isComingSoon, WeFlixMediaType.isDirectlyPlayable(item.type) {
                     Button { play(item) } label: {
-                        MacHeroPill(title: "Play", systemImage: "play.fill", isProminent: true)
+                        MacHeroPill(title: .commonPlay, systemImage: "play.fill", isProminent: true)
                     }
                 }
                 Button { openDetail(item) } label: {
-                    MacHeroPill(title: "More Info", systemImage: "info.circle", isProminent: false)
+                    MacHeroPill(title: .webHomeHeroMoreInfo, systemImage: "info.circle", isProminent: false)
                 }
             }
             .buttonStyle(.weFlixFlat)
         }
-        .frame(maxWidth: WeFlixTheme.macHeroTextWidth, alignment: .leading)
+        .frame(maxWidth: MacFeaturedHeroMetrics.textWidth, alignment: .leading)
         .padding(.leading, HomeFeedMetrics.gutter)
-        .padding(.trailing, WeFlixTheme.macHeroIndicatorInset)
+        .padding(.trailing, MacFeaturedHeroMetrics.indicatorInset)
     }
 
     /// "FEATURED — NO. 03"
     private var eyebrow: some View {
-        Text("\(Text("Featured").foregroundStyle(Color.white.opacity(0.92)))\(Text("  —  ").foregroundStyle(Color.white.opacity(0.45)))No. \(Self.twoDigit(index + 1))")
+        Text("\(Text(.webHomeHeroEyebrow).foregroundStyle(Color.white.opacity(0.92)))\(Text(verbatim: "  —  ").foregroundStyle(Color.white.opacity(0.45)))\(Text(.webHomeHeroSlideNumber(Self.twoDigit(index + 1))))") // i18n-ignore: joins Text values
             .font(.system(size: 11.5, weight: .semibold))
             .textCase(.uppercase)
             .tracking(2.5)
             .foregroundStyle(Color.white.opacity(0.62))
-            .accessibilityLabel("Featured, \(index + 1) of \(section.items.count)")
+            .accessibilityLabel(Text(.homeHeroFeaturedPosition(
+                LocaleFormat.integer(index + 1), LocaleFormat.integer(section.items.count)
+            )))
     }
 
     /// The synopsis, with its on-view translation status and, in the
@@ -236,7 +275,7 @@ struct MacFeaturedHero: View {
                     .foregroundStyle(Color.weFlixOnSurface.opacity(0.72))
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: WeFlixTheme.macHeroOverviewWidth, alignment: .leading)
+                    .frame(maxWidth: MacFeaturedHeroMetrics.overviewWidth, alignment: .leading)
                     .opacity(presentation.status == .translating ? 0.5 : 1)
                 if presentation.status != nil || offersTranslation {
                     HStack(spacing: WeFlixTheme.spacing) {
@@ -251,7 +290,7 @@ struct MacFeaturedHero: View {
                                     libraryId: section.libraryId
                                 )
                             } label: {
-                                Label("Translate", systemImage: MachineTranslation.symbol)
+                                Label(.detailTranslationTranslate, systemImage: MachineTranslation.symbol)
                                     .font(.weFlixCaption)
                                     .foregroundStyle(Color.weFlixSecondaryText)
                                     .padding(.horizontal, WeFlixTheme.spacing)
@@ -264,7 +303,7 @@ struct MacFeaturedHero: View {
                     }
                 }
             }
-            .padding(.bottom, WeFlixTheme.macHeroOverviewBottomPadding)
+            .padding(.bottom, MacFeaturedHeroMetrics.overviewBottomPadding)
         }
     }
 
@@ -281,7 +320,7 @@ struct MacFeaturedHero: View {
     @ViewBuilder
     private func title(for item: SectionItem) -> some View {
         let name = Text(item.title)
-            .font(.system(size: WeFlixTheme.macHeroTitleSize, weight: .heavy))
+            .font(.system(size: MacFeaturedHeroMetrics.titleSize, weight: .heavy))
             .tracking(-1.5)
             .foregroundStyle(Color.weFlixOnSurface)
             .lineLimit(2)
@@ -329,14 +368,16 @@ struct MacFeaturedHero: View {
             .font(.system(size: 11, design: .monospaced))
             .tracking(1.3)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Title \(index + 1) of \(section.items.count)")
+            .accessibilityLabel(Text(.homeHeroTitlePosition(
+                LocaleFormat.integer(index + 1), LocaleFormat.integer(section.items.count)
+            )))
 
             if advancesAutomatically {
                 progressRail
                 MacHeroIconButton(
                     systemImage: isUserPaused ? "play.fill" : "pause.fill",
-                    help: isUserPaused ? "Resume slideshow" : "Pause slideshow",
-                    size: WeFlixTheme.macHeroPauseButtonSize
+                    help: isUserPaused ? .homeHeroResumeSlideshow : .webHomeHeroPauseSlideshow,
+                    size: MacFeaturedHeroMetrics.pauseButtonSize
                 ) {
                     isUserPaused.toggle()
                 }
@@ -347,15 +388,15 @@ struct MacFeaturedHero: View {
     /// Fills over the time a title stays up, and holds while paused.
     private var progressRail: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isPaused)) { context in
-            let progress = min(1, clock.elapsed(at: context.date) / WeFlixTheme.macHeroAdvanceSeconds)
+            let progress = min(1, clock.elapsed(at: context.date) / MacFeaturedHeroMetrics.advanceSeconds)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.18))
                 Capsule()
                     .fill(Color.white.opacity(0.88))
-                    .frame(width: WeFlixTheme.macHeroProgressRailWidth * progress)
+                    .frame(width: MacFeaturedHeroMetrics.progressRailWidth * progress)
             }
         }
-        .frame(width: WeFlixTheme.macHeroProgressRailWidth, height: 2)
+        .frame(width: MacFeaturedHeroMetrics.progressRailWidth, height: 2)
         .accessibilityHidden(true)
     }
 
@@ -366,15 +407,15 @@ struct MacFeaturedHero: View {
         return HStack {
             MacHeroIconButton(
                 systemImage: "chevron.left",
-                help: "Previous featured title",
-                size: WeFlixTheme.macHeroArrowSize,
+                help: .homeHeroPreviousTitle,
+                size: MacFeaturedHeroMetrics.arrowSize,
                 isGlass: true
             ) { step(-1) }
             Spacer()
             MacHeroIconButton(
                 systemImage: "chevron.right",
-                help: "Next featured title",
-                size: WeFlixTheme.macHeroArrowSize,
+                help: .homeHeroNextTitle,
+                size: MacFeaturedHeroMetrics.arrowSize,
                 isGlass: true
             ) { step(1) }
         }
@@ -412,7 +453,7 @@ struct MacFeaturedHero: View {
             return
         }
         clock.resume(at: now)
-        let remaining = max(0, WeFlixTheme.macHeroAdvanceSeconds - clock.elapsed(at: now))
+        let remaining = max(0, MacFeaturedHeroMetrics.advanceSeconds - clock.elapsed(at: now))
         try? await Task.sleep(for: .seconds(remaining))
         guard !Task.isCancelled else { return }
         step(1)
@@ -476,8 +517,10 @@ struct MacFeaturedHero: View {
     }
 
     private func openDetail(_ item: SectionItem) {
-        let route = Route.itemDetail(destinationContentId: item.contentId, sectionItem: item,
-                                     libraryId: section.libraryId)
+        // A curated title the library does not own opens its title page, so the
+        // route is the shared card factory's, not a raw item detail.
+        let route = Route.card(destinationContentId: item.contentId, sectionItem: item,
+                               libraryId: section.libraryId)
         if case .itemDetail(let contentId, _, _, _) = route {
             DetailSeedStore.offer(.section(item), opening: contentId)
         }
@@ -487,7 +530,7 @@ struct MacFeaturedHero: View {
     // MARK: - Formatting
 
     static func twoDigit(_ value: Int) -> String {
-        value < 10 ? "0\(value)" : "\(value)"
+        (value < 10 ? LocaleFormat.integer(0) : "") + LocaleFormat.integer(value)
     }
 
     /// "2015 · 2h 1m · IMDb 8.1 · Action · Adventure · R", split around the
@@ -542,7 +585,7 @@ private struct SlideClock {
 
 /// Web's hero pills: a solid Play and a glass More Info.
 private struct MacHeroPill: View {
-    let title: LocalizedStringKey
+    let title: LocalizedStringResource
     let systemImage: String
     let isProminent: Bool
 
@@ -563,8 +606,8 @@ private struct MacHeroPill: View {
                         .shadow(color: Color.weFlixPrimary.opacity(0.25), radius: 14, y: 10)
                 } else {
                     Capsule()
-                        .fill(Color.white.opacity(isHovering ? 0.18 : 0.12))
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .fill(Color.clear)
+                        .weFlixGlass(in: Capsule(), tint: Color.white.opacity(isHovering ? 0.14 : 0.08))
                         .overlay(Capsule().stroke(Color.white.opacity(0.14)))
                 }
             }
@@ -579,7 +622,7 @@ private struct MacHeroPill: View {
 /// `isGlass`, the paging arrows.
 private struct MacHeroIconButton: View {
     let systemImage: String
-    let help: String
+    let help: LocalizedStringResource
     let size: CGFloat
     var isGlass = false
     let action: () -> Void
@@ -595,7 +638,8 @@ private struct MacHeroIconButton: View {
                 .background {
                     if isGlass {
                         Circle()
-                            .fill(.ultraThinMaterial)
+                            .fill(Color.clear)
+                            .weFlixGlass(in: Circle())
                             .overlay(Circle().stroke(Color.white.opacity(0.18)))
                     }
                 }
@@ -603,12 +647,11 @@ private struct MacHeroIconButton: View {
         }
         .buttonStyle(.weFlixFlat)
         .onHover { isHovering = $0 }
-        .help(help)
-        .accessibilityLabel(help)
+        .help(Text(help))
+        .accessibilityLabel(Text(help))
     }
 }
 
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
-#endif

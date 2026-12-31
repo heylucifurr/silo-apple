@@ -2,35 +2,106 @@
 import Foundation
 import SwiftUI
 
+/// Presentation-mode decisions for `WeFlixControlRemoteView`.
+enum WeFlixControlRemotePresentation {
+    /// Covers the whole window on every iPhone Duo pose (folded cover screen
+    /// with a side status column, unfolded portrait `regular × regular`, and
+    /// unfolded landscape / split detail) so rotating or folding while the
+    /// remote is open keeps one continuous presentation instead of dismissing
+    /// a sheet and reopening a full-screen cover. Regular iPhone (portrait and
+    /// landscape) and iPad remain in a native sheet in every orientation.
+    static func coversWindow(
+        isPhoneIdiom: Bool,
+        presentsDetailFullWindow: Bool,
+        hasStatusColumn: Bool,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> Bool {
+        guard isPhoneIdiom else { return false }
+        if presentsDetailFullWindow || hasStatusColumn { return true }
+        return horizontalSizeClass == .regular && verticalSizeClass == .regular
+    }
+
+    /// Latches the active presentation mode while the remote is on screen so a
+    /// transient trait or geometry frame during rotation/folding can never
+    /// tear down one presentation to open the other.
+    static func effectiveCoversWindow(
+        isPresented: Bool,
+        liveCoversWindow: Bool,
+        latchedCoversWindow: Bool?
+    ) -> Bool {
+        if isPresented, let latchedCoversWindow {
+            return latchedCoversWindow
+        }
+        return liveCoversWindow
+    }
+}
+
 extension View {
     /// Shows the TV remote as a sheet, or over the whole window where an
-    /// iPhone sheet can't fill it. On the iPhone Duo's open display iOS 27.1
-    /// caps a sheet at about 650pt wide, and on its folded screen the sheet
-    /// is an inset card with the page showing at its edges, so on both the
-    /// remote covers the window. Its Minimize button closes it.
-    ///
-    /// When `coversWindow` changes while the remote is up, it moves between
-    /// the two, and the one it leaves must not close it.
+    /// iPhone sheet can't fill it (all iPhone Duo poses). Latches the chosen
+    /// presentation style while the remote is open so rotating or folding
+    /// rotates the remote in place instead of closing and reopening it.
     func weFlixRemoteControl(
         isPresented: Binding<Bool>,
         coversWindow: Bool,
         controller: WeFlixControlClient,
         onDismiss: (() -> Void)? = nil
     ) -> some View {
-        let covers = coversWindow && UIDevice.current.userInterfaceIdiom == .phone
-        return sheet(isPresented: Binding(
-            get: { isPresented.wrappedValue && !covers },
-            set: { if $0 || !covers { isPresented.wrappedValue = $0 } }
-        ), onDismiss: onDismiss) {
-            WeFlixControlRemoteView(controller: controller)
-                .presentationDetents([.large])
-        }
-        .fullScreenCover(isPresented: Binding(
-            get: { isPresented.wrappedValue && covers },
-            set: { if $0 || covers { isPresented.wrappedValue = $0 } }
-        ), onDismiss: onDismiss) {
-            WeFlixControlRemoteView(controller: controller)
-        }
+        modifier(WeFlixRemoteControlPresentationModifier(
+            isPresented: isPresented,
+            coversWindow: coversWindow,
+            controller: controller,
+            onDismiss: onDismiss
+        ))
+    }
+}
+
+private struct WeFlixRemoteControlPresentationModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let coversWindow: Bool
+    let controller: WeFlixControlClient
+    let onDismiss: (() -> Void)?
+
+    @State private var latchedCoversWindow: Bool?
+
+    private var liveCoversWindow: Bool {
+        coversWindow && UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    private var effectiveCoversWindow: Bool {
+        WeFlixControlRemotePresentation.effectiveCoversWindow(
+            isPresented: isPresented,
+            liveCoversWindow: liveCoversWindow,
+            latchedCoversWindow: latchedCoversWindow
+        )
+    }
+
+    func body(content: Content) -> some View {
+        let covers = effectiveCoversWindow
+        content
+            .onChange(of: isPresented, initial: true) { _, presented in
+                if presented {
+                    if latchedCoversWindow == nil {
+                        latchedCoversWindow = liveCoversWindow
+                    }
+                } else {
+                    latchedCoversWindow = nil
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { isPresented && !covers },
+                set: { if $0 || !covers { isPresented = $0 } }
+            ), onDismiss: onDismiss) {
+                WeFlixControlRemoteView(controller: controller)
+                    .presentationDetents([.large])
+            }
+            .fullScreenCover(isPresented: Binding(
+                get: { isPresented && covers },
+                set: { if $0 || covers { isPresented = $0 } }
+            ), onDismiss: onDismiss) {
+                WeFlixControlRemoteView(controller: controller)
+            }
     }
 }
 
@@ -44,6 +115,8 @@ struct WeFlixControlRemoteView: View {
     @State private var artwork = WeFlixControlArtworkResolver()
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var isShowingPicker = false
+    private var devices: WeFlixRemoteDevices { .shared }
+    private func showRooms() { WeFlixRemotePickerPresenter.present(session: controller.state?.sessionId) }
     @State private var volumeButtons = RemoteHardwareVolumeInterceptor()
 
     private var displayedContentId: String? {
@@ -61,30 +134,27 @@ struct WeFlixControlRemoteView: View {
         return artwork.artworkContentId == displayedContentId
     }
 
+    private var remoteArtworkSelection: WeFlixControlRemoteArtworkSelection {
+        WeFlixControlRemoteArtworkSelection.resolve(
+            pending: controller.pendingLaunch,
+            resolvedPoster: artwork.posterSlot,
+            resolvedBackdrop: artwork.backdropSlot,
+            resolvedTilePoster: artwork.tilePosterSlot,
+            resolvedAspectRatio: artwork.posterAspectRatio,
+            resolvedMatchesContent: artworkMatchesDisplayedContent
+        )
+    }
+
     private var backgroundArtworkSlot: WeFlixControlArtworkSlot? {
-        if let pending = controller.pendingLaunch {
-            if let slot = pending.backdropSlot ?? pending.posterSlot { return slot }
-            return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
-        }
-        return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
+        remoteArtworkSelection.background
     }
 
     private var foregroundPosterSlot: WeFlixControlArtworkSlot? {
-        if let pending = controller.pendingLaunch {
-            if let slot = pending.posterSlot ?? pending.backdropSlot { return slot }
-            return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
-        }
-        return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
+        remoteArtworkSelection.foreground
     }
 
     private var foregroundPosterAspectRatio: CGFloat {
-        if let pending = controller.pendingLaunch {
-            if let ratio = pending.posterAspectRatio { return CGFloat(ratio) }
-            if pending.posterSlot == nil, pending.backdropSlot != nil { return 16.0 / 9.0 }
-            if artworkMatchesDisplayedContent { return CGFloat(artwork.posterAspectRatio) }
-            return 2.0 / 3.0
-        }
-        return CGFloat(artwork.posterAspectRatio)
+        CGFloat(remoteArtworkSelection.foregroundAspectRatio)
     }
 
     var body: some View {
@@ -101,6 +171,11 @@ struct WeFlixControlRemoteView: View {
                     isTransitioning: isTransitioningPlayback
                 )
                 content
+            }
+            // The full-window remote accepts a downward pull or sideways swipe.
+            // Sheets support swiping sideways away from the scrubber and volume controls.
+            .detailSwipeBack(.remote) {
+                controller.hideRemoteControl()
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -156,9 +231,12 @@ struct WeFlixControlRemoteView: View {
             }
             updateVolumeInterception()
         }
-        .onDisappear { volumeButtons.stop() }
+        .onDisappear {
+            volumeButtons.stop()
+        }
         .onChange(of: scenePhase) { updateVolumeInterception() }
         .onChange(of: hasActivePlayback) { updateVolumeInterception() }
+        .onChange(of: controller.pendingLaunch?.id) { updateVolumeInterception() }
         .onChange(of: controller.volumeIsMuteOnly) { updateVolumeInterception() }
         .task(id: displayedContentId) {
             await artwork.resolve(contentId: displayedContentId)
@@ -177,7 +255,7 @@ struct WeFlixControlRemoteView: View {
     /// buttons to the phone, and without playback a press reaches nothing. A
     /// TV that can only mute has no level for the buttons to step.
     private func updateVolumeInterception() {
-        if scenePhase == .active, hasActivePlayback, !controller.volumeIsMuteOnly {
+        if scenePhase == .active, hasActivePlayback, controller.pendingLaunch == nil, !controller.volumeIsMuteOnly {
             volumeButtons.start()
         } else {
             volumeButtons.stop()
@@ -193,7 +271,9 @@ struct WeFlixControlRemoteView: View {
                 state: controller.state,
                 pendingLaunch: controller.pendingLaunch,
                 clock: controller.clock,
-                targetName: controller.engagedTargetName,
+                targetName: devices.roomNames(playing: controller.state?.sessionId) ?? controller.engagedTargetName,
+                // A TV with an older app is not among the rooms. Its list would be empty.
+                onRooms: devices.roomNames(playing: controller.state?.sessionId) != nil ? showRooms : nil,
                 posterURL: foregroundPosterSlot?.url,
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
@@ -220,13 +300,21 @@ struct WeFlixControlRemoteView: View {
             Image(systemName: "appletvremote.gen4")
                 .font(.system(size: 44, weight: .medium))
                 .foregroundStyle(Color.weFlixOnSurface)
-            Text(.castRemoteConnectedTo(controller.activeTarget?.name ?? "Silo TV"))
+            Text(.castRemoteConnectedTo(controller.activeTarget?.name ?? "WeFlix TV"))
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Color.weFlixOnSurface)
             Text(.castRemoteIdleHint)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.weFlixSecondaryText)
+            if devices.isAvailable, let active = devices.activeSources.first {
+                let label = devices.activeSources.count == 1
+                    ? Text(.castPlayingOn(devices.roomNames(for: active)))
+                    : Text(.remoteDevicesTitle)
+                WeFlixRemoteRoomsButton(label: label) {
+                    WeFlixRemotePickerPresenter.present(session: active.sessionId)
+                }
+            }
         }
         .padding(32)
     }
@@ -234,7 +322,7 @@ struct WeFlixControlRemoteView: View {
     private var reconnectingView: some View {
         VStack(spacing: 18) {
             ProgressView()
-            Text(.remoteReconnectingTo(controller.lastTarget?.name ?? "Silo TV"))
+            Text(.remoteReconnectingTo(controller.lastTarget?.name ?? "WeFlix TV"))
                 .font(.headline)
                 .foregroundStyle(Color.weFlixSecondaryText)
             (controller.lastTarget?.transport.isRoku == true
@@ -279,7 +367,7 @@ struct WeFlixControlRemoteView: View {
                 .tint(Color.weFlixOnSurface)
             } else {
                 ProgressView()
-                Text(.castRemoteConnectingTo(controller.activeTarget?.name ?? "Silo TV"))
+                Text(.castRemoteConnectingTo(controller.activeTarget?.name ?? "WeFlix TV"))
                     .font(.headline)
                     .foregroundStyle(Color.weFlixSecondaryText)
             }
@@ -288,13 +376,35 @@ struct WeFlixControlRemoteView: View {
     }
 }
 
+/// The TV can offer either choice alone and in either order. Only a live
+/// play_next offer can advance from this panel, even if a next title is known.
+struct RemoteNextUp {
+    let title: String?
+    let seconds: Int?
+    let play: WeFlixControlCommand
+    let keepWatching: WeFlixControlCommand?
+
+    init?(actions: [WeFlixControlContextAction], title: String?) {
+        guard let next = actions.first(where: { $0.name == "play_next" }) else { return nil }
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = trimmed?.isEmpty == false ? trimmed : nil
+        seconds = next.remainingSeconds.flatMap { $0 > 0 ? $0 : nil }
+        play = WeFlixControlCommand(name: .contextAction, value: next.id)
+        keepWatching = actions.first { $0.name == "keep_watching" }.map {
+            WeFlixControlCommand(name: .contextAction, value: $0.id)
+        }
+    }
+}
+
 /// Pure presentational now-playing layout — no controller dependency, so it
-/// previews with mock `WeFlixControlPlaybackState`.
-private struct RemoteNowPlayingContent: View {
+/// previews and tests cleanly with mock `WeFlixControlPlaybackState`.
+struct RemoteNowPlayingContent: View {
     let state: WeFlixControlPlaybackState?
     var pendingLaunch: WeFlixControlPendingLaunch? = nil
     let clock: RemotePlaybackClock
     let targetName: String?
+    /// Opens the rooms picker, where the server has one.
+    var onRooms: (() -> Void)? = nil
     let posterURL: String?
     var hidesPosterSpoiler: Bool = false
     var posterAspectRatio: CGFloat = 2.0 / 3.0
@@ -313,8 +423,12 @@ private struct RemoteNowPlayingContent: View {
     let onSetMuted: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrubPreview: Double?
     @State private var scrubSettleTask: Task<Void, Never>?
+    @State private var volumePreview: Double?
+    @State private var volumePacer = RemoteVolumePacer()
 
     /// True while connecting, handing off, or loading the first frame of a
     /// newly chosen item on the TV.
@@ -348,66 +462,156 @@ private struct RemoteNowPlayingContent: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if Self.splits(proxy.size) {
-                splitLayout
+            if Self.splits(proxy.size, isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone) {
+                splitLayout(in: proxy.size)
             } else {
-                stackedLayout
+                stackedLayout(in: proxy.size)
             }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                playingOnPill
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .weFlixHorizontalOnlyAxis()
+            .weFlixHiddenToolbarBackground()
         }
         .animation(transitionAnimation, value: isTransitioning)
         .animation(transitionAnimation, value: activeContentId)
+        .onChange(of: activeContentId) { clearInputPreviews() }
+        .onChange(of: pendingLaunch?.id) { clearInputPreviews() }
+        .onChange(of: isTransitioning) { clearInputPreviews() }
+        .onChange(of: state?.sessionId) { clearInputPreviews() }
+        .onDisappear { clearInputPreviews() }
     }
 
-    /// A wide, short iPhone window (the iPhone Duo's open display) puts
-    /// what's playing beside the controls instead of stacking them in its
-    /// height. iPad keeps the stacked remote.
-    static func splits(_ size: CGSize) -> Bool {
-        UIDevice.current.userInterfaceIdiom == .phone
-            && size.width >= 700 && size.width >= size.height * 1.2
+    /// A landscape phone window (Open Duo landscape, Closed Duo landscape, and
+    /// regular iPhone landscape) puts what's playing beside the controls
+    /// instead of crushing the stacked portrait layout into short height. iPad
+    /// keeps the stacked remote in its portrait-proportioned sheet.
+    static func splits(_ size: CGSize, isPhoneIdiom: Bool) -> Bool {
+        isPhoneIdiom
+            && size.width > size.height
+            && ((size.width >= 560 && size.width >= size.height * 1.15)
+                || (size.width >= 480 && size.height < 520))
     }
 
-    private var stackedLayout: some View {
-        VStack(spacing: 0) {
-            artwork
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.vertical, 12)
-            titleBlock
-            playingOnPill.padding(.top, 10)
-            scrubber.padding(.top, 24)
-            transport.padding(.top, 20)
-            volumeRow.padding(.top, 20)
-            secondaryControls.padding(.top, 20)
-            errorRow
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
+    private var resolvedPosterAspectRatio: CGFloat {
+        posterAspectRatio > 0 ? posterAspectRatio : (2.0 / 3.0)
     }
 
-    private var splitLayout: some View {
-        HStack(spacing: 48) {
+    private var nextUp: RemoteNextUp? {
+        guard !isTransitioning, let state else { return nil }
+        return RemoteNextUp(actions: state.contextActions ?? [], title: state.nextEpisodeTitle)
+    }
+
+    private func stackedLayout(in size: CGSize) -> some View {
+        let compact = size.height < 680
+        return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                artwork
-                titleBlock.padding(.top, 20)
-                playingOnPill.padding(.top, 10)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity)
-
-            // Controls sit at the bottom, within reach of the thumbs.
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                scrubber
-                transport.padding(.top, 32)
-                volumeRow.padding(.top, 32)
-                secondaryControls.padding(.top, 32)
+                artworkArea(maxWidth: nil, maxHeight: 300, cornerRadius: 16)
+                    .padding(.vertical, compact ? 6 : 12)
+                titleBlock(alignment: .center)
+                if let nextUp {
+                    nextUpPanel(nextUp)
+                        .padding(.top, compact ? 10 : 18)
+                }
+                scrubber.padding(.top, compact ? 12 : 24)
+                transport.padding(.top, compact ? 12 : 20)
+                volumeRow(fullWidth: false).padding(.top, compact ? 12 : 20)
+                secondaryControls(inGlassDock: false).padding(.top, compact ? 12 : 20)
                 errorRow
             }
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
+            .frame(minHeight: size.height)
         }
-        .padding(.horizontal, 32)
-        .padding(.top, 16)
-        .padding(.bottom, 24)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    // The artwork takes the space left above the controls. Keeping its ideal
+    // height small lets the console scroll only when the controls need it.
+    private func artworkArea(maxWidth: CGFloat?, maxHeight: CGFloat, cornerRadius: CGFloat) -> some View {
+        Color.clear
+            .frame(minHeight: 72)
+            .overlay {
+                artwork(maxWidth: maxWidth, maxHeight: maxHeight, cornerRadius: cornerRadius)
+            }
+            .overlay(alignment: .bottom) {
+                if nextUp == nil { contextualActions }
+            }
+    }
+
+    private func splitLayout(in size: CGSize) -> some View {
+        let isCompactHeight = size.height < 520
+        let isNarrowLandscape = size.width < 660
+        let isWideArtwork = resolvedPosterAspectRatio >= 1.0
+        let columnSpacing: CGFloat = isNarrowLandscape ? 22 : (isCompactHeight ? 28 : 44)
+        let horizontalPadding: CGFloat = isNarrowLandscape ? 18 : (isCompactHeight ? 24 : 36)
+        let verticalPadding: CGFloat = isCompactHeight ? 12 : 20
+        let artMaxHeight = isWideArtwork
+            ? min(size.height * (isCompactHeight ? 0.62 : 0.54), isCompactHeight ? 220 : 300)
+            : min(size.height * (isCompactHeight ? 0.78 : 0.72), isCompactHeight ? 300 : 460)
+        let artMaxWidth: CGFloat = if isNarrowLandscape {
+            isWideArtwork ? min(size.width * 0.36, 210) : min(size.width * 0.32, 180)
+        } else {
+            isWideArtwork
+                ? min(size.width * 0.44, isCompactHeight ? 320 : 410)
+                : min(size.width * 0.38, isCompactHeight ? 220 : 320)
+        }
+
+        return HStack(alignment: .center, spacing: columnSpacing) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 12) {
+                    artworkArea(
+                        maxWidth: artMaxWidth,
+                        maxHeight: artMaxHeight,
+                        cornerRadius: isCompactHeight ? 16 : 22
+                    )
+                    if let nextUp { nextUpPanel(nextUp) }
+                }
+                .frame(minHeight: max(0, size.height - 2 * verticalPadding))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // Let the artwork shadow fade past the column edges, but keep
+            // scrolled content inside the vertical bounds of the remote.
+            .scrollClipDisabled()
+            .clipShape(Rectangle().scale(x: 2, y: 1))
+            .frame(maxWidth: isNarrowLandscape ? artMaxWidth : .infinity)
+
+            ViewThatFits(in: .vertical) {
+                splitControlsConsole(compact: isCompactHeight)
+                ScrollView(.vertical, showsIndicators: false) {
+                    splitControlsConsole(compact: isCompactHeight)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxWidth: 420)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: 860, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+    }
+
+    private func splitControlsConsole(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            titleBlock(alignment: .leading)
+            scrubber
+                .padding(.top, compact ? 12 : 24)
+            transport
+                .frame(maxWidth: .infinity)
+                .padding(.top, compact ? 10 : 18)
+            volumeRow(fullWidth: true)
+                .frame(maxWidth: .infinity)
+                .padding(.top, compact ? 12 : 22)
+            secondaryControls(inGlassDock: true)
+                .padding(.top, compact ? 12 : 22)
+            errorRow
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -417,32 +621,146 @@ private struct RemoteNowPlayingContent: View {
         }
     }
 
-    private var artwork: some View {
-        let aspectRatio: CGFloat = (posterURL?.isEmpty == false) ? posterAspectRatio : (2.0 / 3.0)
+    private func artwork(
+        maxWidth: CGFloat?,
+        maxHeight: CGFloat,
+        cornerRadius: CGFloat
+    ) -> some View {
+        let aspectRatio = resolvedPosterAspectRatio
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return ZStack {
             Group {
                 if let posterURL, !posterURL.isEmpty {
                     AsyncImageView(url: posterURL, contentMode: .fill)
                         .episodeSpoilerBlur(hidesPosterSpoiler)
                 } else {
-                    Rectangle()
-                        .fill(Color.weFlixSurfaceElevated)
-                        .overlay {
-                            Image(systemName: isTransitioning ? "appletvremote.gen4" : "tv")
+                    if isTransitioning {
+                        LinearGradient(colors: [Color.indigo.opacity(0.18), Color.weFlixPrimary.opacity(0.18), Color.weFlixSurface],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .overlay {
+                                GeometryReader { geo in
+                                    WeFlixControlLoadingMark(size: min(geo.size.width * 0.46, geo.size.height * 0.5, 96))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                            }
+                    } else {
+                        Color.weFlixSurfaceElevated.overlay {
+                            Image(systemName: "tv")
                                 .font(.system(size: 36, weight: .medium))
-                                .foregroundStyle(isTransitioning ? Color.weFlixPrimary : Color.weFlixSecondaryText)
-                                .modifier(RemoteSymbolPulseModifier(isActive: isTransitioning && !reduceMotion))
+                                .foregroundStyle(Color.weFlixSecondaryText)
                         }
+                    }
                 }
             }
             .id(posterURL ?? activeContentId ?? "placeholder")
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+            .transition(.opacity)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: posterURL)
         .aspectRatio(aspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        }
         .scaleEffect(isTransitioning && !reduceMotion ? 0.97 : 1.0)
-        .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
-        .frame(maxHeight: 300)
+        .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+        .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+    }
+
+    private func nextUpPanel(_ prompt: RemoteNextUp) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Group {
+                    if let seconds = prompt.seconds {
+                        Label {
+                            Text(.watchPartyNextCountdown(LocaleFormat.integer(seconds, locale: locale)))
+                                .monospacedDigit()
+                        } icon: {
+                            Image(systemName: "timer")
+                        }
+                    } else {
+                        Text(.upNextHeading)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.weFlixOnSurface.opacity(0.8))
+                if let title = prompt.title {
+                    Text(verbatim: title)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            ViewThatFits(in: .horizontal) {
+                if dynamicTypeSize < .xxLarge {
+                    HStack(spacing: 10) { nextUpButtons(prompt) }
+                }
+                VStack(spacing: 8) { nextUpButtons(prompt) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(Color.weFlixOnSurface)
+        .padding(14)
+        .frame(maxWidth: 480, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color.white.opacity(0.08), in: shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 1) }
+    }
+
+    @ViewBuilder
+    private func nextUpButtons(_ prompt: RemoteNextUp) -> some View {
+        Button {
+            onCommand(prompt.play)
+        } label: {
+            Label(.watchPartyNextPlayNow, systemImage: "play.fill")
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(Color.weFlixBackground)
+                .background(Color.weFlixOnSurface, in: Capsule())
+        }
+        if let keepWatching = prompt.keepWatching {
+            Button {
+                onCommand(keepWatching)
+            } label: {
+                Text(.upNextKeepWatching)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white.opacity(0.12), in: Capsule())
+            }
+        }
+    }
+
+    private var contextualActions: some View {
+        let actions = isTransitioning ? [] : state?.contextActions ?? []
+        return ZStack {
+            HStack(spacing: 10) {
+                ForEach(actions) { action in
+                    if let label = action.label {
+                        Button {
+                            onCommand(WeFlixControlCommand(name: .contextAction, value: action.id))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(label).lineLimit(2)
+                                if let seconds = action.remainingSeconds, seconds > 0 {
+                                    Text(verbatim: LocaleFormat.integer(seconds)).monospacedDigit()
+                                        .contentTransition(.numericText(countsDown: true))
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(.regularMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.opacity)
+                    }
+                }
+            }
+            .foregroundStyle(Color.weFlixOnSurface)
+            .padding(.bottom, 6)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: actions.map(\.id))
     }
 
     private var displayTitleText: Text {
@@ -466,23 +784,25 @@ private struct RemoteNowPlayingContent: View {
         return subtitle
     }
 
-    private var titleBlock: some View {
-        VStack(spacing: 4) {
+    private func titleBlock(alignment: HorizontalAlignment) -> some View {
+        let textAlignment: TextAlignment = alignment == .leading ? .leading : .center
+        return VStack(alignment: alignment, spacing: 4) {
             displayTitleText
-                .font(.title2.weight(.semibold))
-                .multilineTextAlignment(.center)
+                .font(alignment == .leading ? .title2.weight(.bold) : .title2.weight(.semibold))
+                .multilineTextAlignment(textAlignment)
                 .lineLimit(2)
                 .foregroundStyle(Color.weFlixOnSurface)
                 .contentTransition(.opacity)
             if let subtitle = displaySubtitle {
                 Text(verbatim: subtitle)
                     .font(.subheadline)
-                    .multilineTextAlignment(.center)
+                    .multilineTextAlignment(textAlignment)
                     .lineLimit(2)
                     .foregroundStyle(Color.weFlixSecondaryText)
                     .contentTransition(.opacity)
             }
         }
+        .frame(maxWidth: alignment == .leading ? .infinity : nil, alignment: Alignment(horizontal: alignment, vertical: .center))
     }
 
     @ViewBuilder
@@ -492,7 +812,6 @@ private struct RemoteNowPlayingContent: View {
                 Image(systemName: "appletvremote.gen4")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.weFlixPrimary)
-                    .modifier(RemoteSymbolPulseModifier(isActive: !reduceMotion))
                 transitionStatusLabel
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.weFlixOnSurface)
@@ -509,6 +828,12 @@ private struct RemoteNowPlayingContent: View {
                     .strokeBorder(Color.weFlixPrimary.opacity(0.4), lineWidth: 1)
             }
             .transition(.opacity)
+        } else if let onRooms {
+            let label = targetName.map { Text(.castPlayingOn($0)) } ?? Text(.remoteDevicesTitle)
+            let shortLabel = targetName.map { Text(verbatim: $0) } ?? label
+            WeFlixRemoteRoomsButton(label: dynamicTypeSize >= .xLarge ? shortLabel : label, action: onRooms)
+                .accessibilityLabel(label)
+                .transition(.opacity)
         } else if let targetName, !targetName.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "appletvremote.gen4")
@@ -528,7 +853,7 @@ private struct RemoteNowPlayingContent: View {
     private var transitionStatusLabel: some View {
         let resolvedTarget = targetName.flatMap { $0.isEmpty ? nil : $0 }
         if pendingLaunch?.phase == .connecting {
-            Text(.castRemoteConnectingTo(resolvedTarget ?? "Silo TV"))
+            Text(.castRemoteConnectingTo(resolvedTarget ?? "WeFlix TV"))
         } else {
             let phaseLabel: LocalizedStringResource = {
                 if let pending = pendingLaunch {
@@ -618,10 +943,6 @@ private struct RemoteNowPlayingContent: View {
                 commitScrub()
             }
         }
-        .onChange(of: activeContentId) { _, _ in
-            scrubSettleTask?.cancel()
-            scrubPreview = nil
-        }
     }
 
     /// Sends the scrubbed position once and releases the slider. Safe to
@@ -677,14 +998,10 @@ private struct RemoteNowPlayingContent: View {
                 onTogglePlayPause()
             } label: {
                 ZStack {
-                    if isTransitioning {
-                        WeFlixControlPulseHalo(diameter: 64, color: .weFlixOnSurface)
-                            .transition(.opacity)
-                    }
                     Circle()
                         .fill(Color.weFlixOnSurface)
                         .frame(width: 64, height: 64)
-                    if isLoadingOrBuffering {
+                    if isLoadingOrBuffering && !isTransitioning {
                         WeFlixControlLoadingRing(
                             diameter: 28,
                             lineWidth: 3.2,
@@ -693,16 +1010,17 @@ private struct RemoteNowPlayingContent: View {
                         )
                         .transition(.opacity)
                     } else {
-                        Image(systemName: clock.isPlaying() ? "pause.fill" : "play.fill")
+                        Image(systemName: !isTransitioning && clock.isPlaying() ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .medium))
                             .foregroundStyle(Color.weFlixBackground)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                             .transition(.opacity)
                     }
                 }
                 .frame(width: 74, height: 74)
             }
             .buttonStyle(RemoteCenterTransportButtonStyle())
+            .opacity(isTransitioning ? 0.42 : 1)
             .disabled(isTransitioning)
             .accessibilityLabel(
                 isLoadingOrBuffering
@@ -732,12 +1050,12 @@ private struct RemoteNowPlayingContent: View {
     }
 
     @ViewBuilder
-    private var volumeRow: some View {
+    private func volumeRow(fullWidth: Bool) -> some View {
         Group {
             if volumeIsMuteOnly {
                 muteToggle
             } else {
-                volumeSlider
+                volumeSlider(fullWidth: fullWidth)
             }
         }
         .opacity(isTransitioning ? 0.35 : 1.0)
@@ -760,9 +1078,28 @@ private struct RemoteNowPlayingContent: View {
         .buttonStyle(.plain)
     }
 
-    private var volumeSlider: some View {
+    private func clearInputPreviews() {
+        scrubSettleTask?.cancel()
+        scrubPreview = nil
+        volumePacer.cancel()
+        volumePreview = nil
+    }
+
+    private func previewVolume(_ value: Double) {
+        guard !isTransitioning else { return }
+        volumePreview = value
+        volumePacer.move(to: value) {
+            volumePreview = nil
+            onSetVolume($0)
+        }
+    }
+
+    private func volumeSlider(fullWidth: Bool) -> some View {
         HStack(spacing: 14) {
-            Button { onSetMuted(!isMuted) } label: {
+            Button {
+                volumePacer.flush()
+                onSetMuted(!isMuted)
+            } label: {
                 Image(systemName: isMuted || volumeLevel <= 0.001
                       ? "speaker.slash.fill" : "speaker.fill")
                     .font(.system(size: 18, weight: .medium))
@@ -772,10 +1109,11 @@ private struct RemoteNowPlayingContent: View {
 
             Slider(
                 value: Binding(
-                    get: { isMuted ? 0 : volumeLevel },
-                    set: { onSetVolume($0) }
+                    get: { volumePreview ?? (isMuted ? 0 : volumeLevel) },
+                    set: { previewVolume($0) }
                 ),
-                in: 0...1
+                in: 0...1,
+                onEditingChanged: { if !$0 { volumePacer.flush() } }
             )
             .tint(Color.weFlixOnSurface)
             .accessibilityLabel(Text(.remoteVolume))
@@ -786,24 +1124,39 @@ private struct RemoteNowPlayingContent: View {
                 .frame(width: 28)
                 .foregroundStyle(Color.weFlixOnSurface.opacity(0.55))
         }
-        .frame(maxWidth: 280)
+        .frame(maxWidth: fullWidth ? .infinity : 280)
         .foregroundStyle(Color.weFlixOnSurface)
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private var secondaryControls: some View {
+    private func secondaryControls(inGlassDock: Bool) -> some View {
         if let state {
-            RemoteOptionMenus(model: RemoteMenuModel(state: state, supportsPlaybackSpeed: supportsPlaybackSpeed),
-                              onCommand: onCommand)
-                .equatable()
-                .opacity(isTransitioning ? 0.35 : 1.0)
-                .disabled(isTransitioning)
+            let menus = RemoteOptionMenus(
+                model: RemoteMenuModel(state: state, supportsPlaybackSpeed: supportsPlaybackSpeed),
+                onCommand: onCommand
+            )
+            .equatable()
+            .opacity(isTransitioning ? 0.35 : 1.0)
+            .disabled(isTransitioning)
+
+            if inGlassDock {
+                let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+                menus
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 10)
+                    .weFlixGlass(in: shape, tint: .white.opacity(0.03))
+                    .overlay {
+                        shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    }
+            } else {
+                menus
+            }
         } else {
             // Reserve height during an initial launch so the layout stays
             // anchored when menus appear after playback starts.
             Color.clear
-                .frame(height: 44)
+                .frame(height: inGlassDock ? 64 : 44)
         }
     }
 
@@ -829,6 +1182,8 @@ struct RemoteMenuModel: Equatable {
     let subtitleTracks: [WeFlixControlTrack]
     let selectedAudioTrackId: Int64?
     let selectedSubtitleTrackId: Int64?
+    let subtitleDelay: Int?
+    let subtitlePosition: String?
     let qualityOptions: [WeFlixControlOption]
     let activeQualityId: String
     let isQualitySwitching: Bool
@@ -840,6 +1195,8 @@ struct RemoteMenuModel: Equatable {
         subtitleTracks = state.subtitleTracks
         selectedAudioTrackId = state.selectedAudioTrackId
         selectedSubtitleTrackId = state.selectedSubtitleTrackId
+        subtitleDelay = state.supportsSubtitleDelay == true ? state.subtitleSyncMs : nil
+        subtitlePosition = state.supportsSubtitlePosition == true ? state.subtitlePosition : nil
         qualityOptions = state.qualityOptions
         activeQualityId = state.activeQualityId
         isQualitySwitching = state.isQualitySwitching
@@ -865,9 +1222,9 @@ private struct RemoteOptionMenus: View, Equatable {
         HStack(alignment: .top, spacing: 8) {
             if !model.qualityOptions.isEmpty { qualityMenu }
             if !model.audioTracks.isEmpty { audioMenu }
-            // Subtitle delay and position stay on the TV's own player menu;
-            // from the couch the remote only switches the language.
-            if !model.subtitleTracks.isEmpty { subtitleMenu }
+            if !model.subtitleTracks.isEmpty || model.subtitleDelay != nil || model.subtitlePosition != nil {
+                subtitleMenu
+            }
             if model.supportsPlaybackSpeed { speedMenu }
         }
         // These menus open upward from the bottom of the screen, where iOS
@@ -895,6 +1252,33 @@ private struct RemoteOptionMenus: View, Equatable {
                 Button { onCommand(.selectSubtitleTrack(track.trackId)) } label: {
                     Label(track.title, systemImage: model.selectedSubtitleTrackId == track.trackId ? "checkmark" : "captions.bubble")
                 }
+            }
+            if let delay = model.subtitleDelay {
+                let current = min(10_000, max(-10_000, delay))
+                Menu {
+                    ForEach([-500, -100, 0, 100, 500], id: \.self) { offset in
+                        let next = offset == 0 ? 0 : current + offset
+                        Button {
+                            onCommand(.setSubtitleSyncMs(next))
+                        } label: {
+                            Text(verbatim: (offset > 0 ? "+" : "") + LocaleFormat.integer(offset) + " ms")
+                        }
+                        .disabled(!(-10_000...10_000).contains(next) || next == current)
+                    }
+                } label: {
+                    Text(verbatim: AppLanguage.string(.playerSettingsSubtitleDelayTitle) + " · " + LocaleFormat.integer(current) + " ms")
+                }
+            }
+            if let position = model.subtitlePosition {
+                Menu {
+                    ForEach(SubtitlePositionPreset.allCases) { option in
+                        Button {
+                            onCommand(.setSubtitlePosition(option.rawValue))
+                        } label: {
+                            Label(option.labelResource, systemImage: option.rawValue == position ? "checkmark" : "captions.bubble")
+                        }
+                    }
+                } label: { Text(.playerHudPickerSubtitlePosition) }
             }
         } label: { RemoteChipLabel(systemImage: "captions.bubble", caption: .castSubtitlesTitle) }
         .accessibilityValue(model.subtitleTracks.first(where: { $0.trackId == model.selectedSubtitleTrackId }).map { Text($0.title) } ?? Text(.castSubtitlesOff))
@@ -983,8 +1367,10 @@ private struct RemoteChipLabel: View {
         VStack(spacing: 5) {
             Image(systemName: systemImage)
                 .font(.system(size: 20, weight: .regular))
+                .frame(height: 22)
             Text(caption)
                 .font(.caption2)
+                .lineLimit(1)
         }
         .foregroundStyle(Color.weFlixOnSurface.opacity(0.9))
         .frame(maxWidth: .infinity)
@@ -992,21 +1378,7 @@ private struct RemoteChipLabel: View {
     }
 }
 
-private struct RemoteSymbolPulseModifier: ViewModifier {
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        if isActive {
-            content.symbolEffect(.pulse.wholeSymbol, options: .repeating)
-        } else {
-            content
-        }
-    }
-}
-
-/// Keeps the center Play/Pause/Loading button crisp instead of letting
-/// `.plain` + `.disabled` wash the white circle out to gray while loading,
-/// and gives live presses a subtle tactile scale.
+/// Keep the center button still while the disabled Play glyph is visible.
 private struct RemoteCenterTransportButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

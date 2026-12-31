@@ -126,12 +126,16 @@ private struct MarqueeButtonBody: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .font(.system(size: compact ? MarqueeMetrics.buttonFont * 0.85 : MarqueeMetrics.buttonFont,
-                      weight: kind == .plain && !isFocusedTV ? .medium : .semibold))
+        .weFlixScaledFont(
+            size: compact ? MarqueeMetrics.buttonFont * 0.85 : MarqueeMetrics.buttonFont,
+            weight: kind == .plain && !isFocusedTV ? .medium : .semibold,
+            relativeTo: compact ? .subheadline : .body
+        )
         .foregroundStyle(inkColor)
         .padding(.horizontal, compact ? MarqueeMetrics.buttonPadding * 0.7 : MarqueeMetrics.buttonPadding)
+        .padding(.vertical, compact ? 4 : 6)
         .frame(maxWidth: fullWidth ? .infinity : nil)
-        .frame(height: height)
+        .frame(minHeight: height)
         .background { background }
         .contentShape(Capsule())
         .scaleEffect(isFocusedTV && !reduceMotion ? 1.06 : 1)
@@ -265,7 +269,7 @@ struct MarqueeHeadline: View {
     var body: some View {
         VStack(alignment: alignment, spacing: leadSpacing) {
             Text(title)
-                .font(.system(size: MarqueeMetrics.heroFont, weight: .heavy))
+                .weFlixScaledFont(size: MarqueeMetrics.heroFont, weight: .heavy, relativeTo: .title)
                 .kerning(-MarqueeMetrics.heroFont * 0.025)
                 .foregroundStyle(Color.weFlixOnSurface)
                 .multilineTextAlignment(textAlignment)
@@ -273,7 +277,7 @@ struct MarqueeHeadline: View {
                 .accessibilityAddTraits(.isHeader)
             if let lead {
                 Text(lead)
-                    .font(.system(size: MarqueeMetrics.leadFont))
+                    .weFlixScaledFont(size: MarqueeMetrics.leadFont, relativeTo: .callout)
                     .foregroundStyle(Color.weFlixOnSurface.opacity(0.62))
                     .multilineTextAlignment(textAlignment)
                     .lineSpacing(2)
@@ -309,7 +313,7 @@ struct MarqueeErrorText: View {
         } icon: {
             Image(systemName: "exclamationmark.circle")
         }
-        .font(.system(size: font))
+        .weFlixScaledFont(size: font, relativeTo: .subheadline)
         .foregroundStyle(Color.weFlixErrorInk)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -397,7 +401,7 @@ struct MarqueeServerMark: View {
 }
 
 extension MarqueeServerMark {
-    /// A saved server's mark: its cached branding logo, else the Silo
+    /// A saved server's mark: its cached branding logo, else the WeFlix
     /// project icon, never its initial.
     init(server: ServerEntry, size: CGFloat) {
         self.init(imageURL: ServerBrandingCache.branding(for: server.url)?.markURL, size: size,
@@ -414,18 +418,13 @@ struct MarqueeServerCard: View {
         var tone: Tone = .neutral
     }
 
-    struct Status: Equatable {
-        enum Tone { case live, warning }
-        var text: String
-        var tone: Tone = .live
-    }
-
     let name: String
     let address: String
     var markURL: URL?
     var showsInitial: Bool = true
     var badge: Badge?
-    var status: Status?
+    /// A line under the card, beside a warning dot.
+    var status: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -433,11 +432,11 @@ struct MarqueeServerCard: View {
                 MarqueeServerMark(name: showsInitial ? name : nil, imageURL: markURL, size: markSize)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
-                        .font(.system(size: nameFont, weight: .bold))
+                        .weFlixScaledFont(size: nameFont, weight: .bold, relativeTo: .headline)
                         .foregroundStyle(Color.weFlixOnSurface)
                         .lineLimit(1)
                     Text(address)
-                        .font(.system(size: addressFont))
+                        .weFlixScaledFont(size: addressFont, relativeTo: .footnote)
                         .foregroundStyle(Color.weFlixOnSurface.opacity(0.4))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -451,10 +450,10 @@ struct MarqueeServerCard: View {
                 Divider().overlay(Color.white.opacity(0.08)).padding(.top, gap)
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(status.tone == .live ? Color.weFlixStatusLive : Color.weFlixStatusWarning)
+                        .fill(Color.weFlixStatusWarning)
                         .frame(width: dot, height: dot)
-                    Text(status.text)
-                        .font(.system(size: addressFont))
+                    Text(status)
+                        .weFlixScaledFont(size: addressFont, relativeTo: .footnote)
                         .foregroundStyle(Color.weFlixOnSurface.opacity(0.4))
                 }
                 .padding(.top, gap * 0.8)
@@ -471,7 +470,7 @@ struct MarqueeServerCard: View {
                 .weFlixGlass(in: RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name), \(address)\(badge.map { ", \($0.text)" } ?? "")\(status.map { ", \($0.text)" } ?? "")") // i18n-ignore: joins shown values with commas
+        .accessibilityLabel("\(name), \(address)\(badge.map { ", \($0.text)" } ?? "")\(status.map { ", \($0)" } ?? "")") // i18n-ignore: joins shown values with commas
     }
 
     #if os(tvOS)
@@ -496,19 +495,21 @@ struct MarqueeServerCard: View {
 struct MarqueeBadge: View {
     @Environment(\.locale) private var locale
     let text: String
-    var systemImage: String?
+    let systemImage: String
     var warning: Bool = false
 
     var body: some View {
         HStack(spacing: 5) {
-            if let systemImage { Image(systemName: systemImage).font(.system(size: font - 1, weight: .bold)) }
+            Image(systemName: systemImage)
+                .weFlixScaledFont(size: font - 1, weight: .bold, relativeTo: .caption2)
             Text(text.uppercased(with: locale))
         }
-        .font(.system(size: font, weight: .semibold))
+        .weFlixScaledFont(size: font, weight: .semibold, relativeTo: .caption2)
         .kerning(0.8)
         .foregroundStyle(warning ? Color.weFlixStatusWarning : Color.weFlixOnSurface)
         .padding(.horizontal, font * 0.9)
-        .frame(height: font * 2.1)
+        .padding(.vertical, 3)
+        .frame(minHeight: font * 2.1)
         .background(
             Capsule()
                 .fill(warning ? Color.weFlixStatusWarning.opacity(0.08) : Color.black.opacity(0.45))
@@ -525,28 +526,26 @@ struct MarqueeBadge: View {
 }
 
 /// Compact server capsule for the top bar. Its mark is the server's logo,
-/// else the Silo project icon, never the initial.
+/// else the WeFlix project icon, never the initial.
 struct MarqueeServerChipLabel: View {
     let name: String
     var markURL: URL?
-    var showsChevron: Bool = true
 
     var body: some View {
         HStack(spacing: 8) {
             MarqueeServerMark(imageURL: markURL, size: markSize, fallsBackToProjectIcon: true)
             Text(name)
-                .font(.system(size: font, weight: .semibold))
+                .weFlixScaledFont(size: font, weight: .semibold, relativeTo: .subheadline)
                 .foregroundStyle(Color.weFlixOnSurface)
                 .lineLimit(1)
-            if showsChevron {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: font - 3, weight: .semibold))
-                    .foregroundStyle(Color.weFlixOnSurface.opacity(0.4))
-            }
+            Image(systemName: "chevron.down")
+                .weFlixScaledFont(size: font - 3, weight: .semibold, relativeTo: .caption2)
+                .foregroundStyle(Color.weFlixOnSurface.opacity(0.4))
         }
         .padding(.leading, 6)
         .padding(.trailing, 12)
-        .frame(height: height)
+        .padding(.vertical, 4)
+        .frame(minHeight: height)
         .background(
             Capsule()
                 .fill(Color.white.opacity(0.08))
@@ -601,21 +600,12 @@ struct MarqueeNetworkSignInLabel: View {
     let name: String
     var iconURL: URL?
 
-    init(title: String, via: String?, name: String, iconURL: URL?) {
-        self.title = title
-        self.via = via
-        self.name = name
-        self.iconURL = iconURL
-    }
-
     /// The label for a discovered network provider on the server at `serverURL`.
     init(provider: APIv2AuthProvider, serverURL: String) {
-        self.init(
-            title: NetworkSignIn.buttonTitle(for: provider),
-            via: NetworkSignIn.viaLine(for: provider),
-            name: SignInOptions.providerName(for: provider),
-            iconURL: SignInOptions.iconURL(for: provider, serverURL: serverURL)
-        )
+        title = NetworkSignIn.buttonTitle(for: provider)
+        via = NetworkSignIn.viaLine(for: provider)
+        name = SignInOptions.providerName(for: provider)
+        iconURL = SignInOptions.iconURL(for: provider, serverURL: serverURL)
     }
 
     var body: some View {
@@ -625,7 +615,7 @@ struct MarqueeNetworkSignInLabel: View {
                 Text(title)
                 if let via {
                     Text(via)
-                        .font(.system(size: viaSize, weight: .medium))
+                        .weFlixScaledFont(size: viaSize, weight: .medium, relativeTo: .caption)
                         .opacity(0.7)
                 }
             }
@@ -686,7 +676,7 @@ struct MarqueeLabeledDivider: View {
         HStack(spacing: 12) {
             line
             Text(text)
-                .font(.system(size: font))
+                .weFlixScaledFont(size: font, relativeTo: .footnote)
                 .foregroundStyle(Color.weFlixOnSurface.opacity(0.4))
                 .fixedSize()
             line

@@ -35,11 +35,11 @@ struct TVLibraryGridView: View {
     let onTopMenuFocusRequest: (() -> Void)?
 
     @State private var modelSlot = LazyModel<TVLibraryGridViewModel>()
-    @State private var selectedPrefix: String? = nil
     @State private var openPanel: TVBrowsePanel? = nil
     @State private var controlFocusRequest = 0
     @State private var gridFocusRequest = 0
     @State private var lastShellFocusRequest = 0
+    @State private var scroll = TVLibraryScroll()
     @State private var shuffleLauncher = ShuffleLauncher()
 
     @Environment(AppRouter.self) private var router
@@ -71,7 +71,6 @@ struct TVLibraryGridView: View {
         self.focusRequest = focusRequest
         self.isTopMenuFocused = isTopMenuFocused
         self.onTopMenuFocusRequest = onTopMenuFocusRequest
-        _selectedPrefix = State(initialValue: initialFilter.namePrefix)
     }
 
     private var viewModel: TVLibraryGridViewModel {
@@ -94,40 +93,38 @@ struct TVLibraryGridView: View {
     }
 
     var body: some View {
-        ZStack {
-            HStack(alignment: .top, spacing: 0) {
-                gridColumn
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .focusSection()
+        // Center the rail in the grid's trailing inset. Expanding a letter
+        // leaves every poster and its native focus target in place.
+        ZStack(alignment: .trailing) {
+            gridColumn
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .focusSection()
 
-                if showsAlphabetRail {
-                    TVAlphabetRail(selected: $selectedPrefix) { prefix in
-                        Task { await viewModel.jumpToPrefix(prefix) }
-                    }
-                    .padding(.trailing, 32)
+            if showsAlphabetRail, viewModel.filter.sort == .title {
+                TVAlphabetRail(
+                    selected: viewModel.filter.namePrefix,
+                    availableLetters: viewModel.availableLetters
+                ) { prefix in
+                    Task { await viewModel.jumpToPrefix(prefix) }
                 }
-            }
-            // While a panel is open the grid is inert, so focus moves into the
-            // panel and returns to the control row when it closes.
-            .disabled(openPanel != nil)
-
-            if let panel = openPanel {
-                Color.black.opacity(0.55)
-                    .ignoresSafeArea()
-                panelOverlay(panel)
+                .frame(width: WeFlixTheme.safePadding)
             }
         }
         .environment(\.browseLibraryId, libraryId)
-        // The top bar sits outside this page; the shell disables it while
-        // Sort is open so focus stays in the panel. Not Filter yet: its
-        // opening focus claim doesn't land on Apple TV (#1134), and with the
-        // bar disabled nothing would be focused.
-        .preference(key: TVPagePanelOpenKey.self, value: openPanel == .sort)
-        .animation(.easeOut(duration: 0.18), value: openPanel)
+        .tvFocusCover(item: openPanel) { panel in
+            ZStack {
+                Color.black.opacity(0.55).ignoresSafeArea()
+                panelOverlay(panel)
+            }
+        }
         .weFlixBackground()
         .task {
             await viewModel.loadInitial()
             await viewModel.loadFacetsIfNeeded()
+        }
+        .task(id: viewModel.letterIndexQuery) {
+            guard showsAlphabetRail, viewModel.filter.namePrefix == nil else { return }
+            await viewModel.loadLetterIndex()
         }
         .onDisappear { viewModel.cancelPosterPrefetch() }
     }
@@ -137,11 +134,15 @@ struct TVLibraryGridView: View {
         switch panel {
         case .sort:
             TVBrowseSortPanel(
-                mediaType: CatalogSortKey.sortMediaType(viewModel.mediaType, filter: viewModel.filter),
+                options: CatalogSortKey.available(
+                    for: CatalogSortKey.sortMediaType(viewModel.mediaType, filter: viewModel.filter),
+                    shownRatingSources: RatingSourcesStore.shared.shown,
+                    current: viewModel.filter.sort
+                ),
                 current: viewModel.filter.sort,
                 order: viewModel.filter.effectiveOrder,
                 onSelect: { key in
-                    Task { await viewModel.setSort(key) }
+                    if let key { Task { await viewModel.setSort(key) } }
                     openPanel = nil
                 },
                 onClose: { openPanel = nil }
@@ -202,7 +203,7 @@ struct TVLibraryGridView: View {
                         spacing: 60
                     ) {
                         ForEach(0..<12, id: \.self) { _ in
-                            PosterSkeletonCard()
+                            PosterSkeletonCard(aspect: viewModel.mediaType == .audiobook ? .square : .poster)
                         }
                     }
                     .padding(.horizontal, WeFlixTheme.safePadding)
@@ -227,16 +228,21 @@ struct TVLibraryGridView: View {
                         onNearEnd: { _ in
                             Task { await viewModel.loadMoreIfNeeded() }
                         },
+                        aspectOverride: viewModel.pager == nil ? nil : (viewModel.mediaType == .audiobook ? .square : .poster),
                         focusRequest: gridFocusRequest,
                         onRowVisibilityChange: { range, isVisible in
                             viewModel.setPosterRowVisibility(range, isVisible: isVisible)
-                        }
+                        },
+                        pager: viewModel.pager,
+                        pageRevision: viewModel.pageRevision,
+                        libraryScroll: scroll
                     )
                     .padding(.horizontal, WeFlixTheme.safePadding)
                 }
             }
             .padding(.bottom, 48)
         }
+        .scrollTargetBehavior(TVLibraryLanding(scroll: scroll))
         .modifier(TVMenuEntryScroll(request: focusRequest, isTopMenuFocused: isTopMenuFocused, onReady: noteShellFocusRequest))
     }
 
@@ -266,42 +272,20 @@ struct TVLibraryGridView: View {
         switch viewModel.emptyReason {
         case .libraryEmpty:
             EmptyStateView(
-                icon: emptyGridIcon,
+                icon: LibraryIcon.forMediaType(libraryType),
                 title: AppLanguage.string(.libraryEmpty, locale: locale),
                 subtitle: AppLanguage.string(.libraryEmptyBody, locale: locale)
             )
         case .noFilterMatches:
-            VStack(spacing: 32) {
-                EmptyStateView(
-                    icon: "line.3.horizontal.decrease.circle",
-                    title: AppLanguage.string(.libraryNoMatches, locale: locale)
-                )
-                .fixedSize(horizontal: false, vertical: true)
-
-                Button(action: clearFilters) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "xmark.circle")
-                        Text(.libraryClearFilters)
-                    }
-                    .font(.system(size: 24, weight: .medium))
-                }
-                .buttonStyle(TVBrowseControlPillStyle())
-            }
+            TVNoFilterMatchesView(onClear: clearFilters)
         }
     }
 
     private func clearFilters() {
-        selectedPrefix = nil
         // The reload removes this button, so hand focus to the control row's
         // first pill instead of leaving the focus engine to guess.
         controlFocusRequest += 1
         Task { await viewModel.clearFilters() }
-    }
-
-    private var emptyGridIcon: String {
-        if WeFlixMediaType.isSeries(libraryType) { return "tv" }
-        if WeFlixMediaType.isAudiobook(libraryType) { return "book.closed" }
-        return "film.stack"
     }
 
     // MARK: - Header
@@ -312,7 +296,7 @@ struct TVLibraryGridView: View {
                 .font(.system(size: 64, weight: .bold))
                 .foregroundColor(.weFlixOnSurface)
 
-            if let prefix = selectedPrefix {
+            if let prefix = viewModel.filter.namePrefix {
                 // "#" is the rail's number-or-symbol prefix (data).
                 Text(prefix == "#" ? LocalizedStringResource.libraryStartsWithSymbol : .libraryStartsWithLetter(prefix))
                     .font(.weFlixHeadline)
@@ -331,10 +315,91 @@ struct TVLibraryGridView: View {
 
     private var totalLabel: LocalizedStringResource? {
         guard !viewModel.items.isEmpty else { return nil }
+        if let total = viewModel.pager?.total { return .libraryTitleCount(count: total, LocaleFormat.groupedCount(total)) }
         let count = viewModel.items.count
         return viewModel.hasMore
             ? .libraryTitleCountMore(count: count, LocaleFormat.groupedCount(count))
             : .libraryTitleCount(count: count, LocaleFormat.groupedCount(count))
+    }
+}
+
+/// During a held direction tvOS releases card focus and scrolls the page
+/// freely. It restores focus after deceleration, sometimes asking for a
+/// second, short scroll even though the chosen poster is already visible.
+@MainActor
+final class TVLibraryScroll {
+    private var start: CFTimeInterval?
+    private var origin: CGFloat = 0
+    private var previousY: CGFloat = 0
+    private var lastStep: CGFloat = 0
+    private var coasting = false
+    private var landing: CGFloat?
+    private var adjusting = false
+
+    func leftGrid(at y: CGFloat, time: CFTimeInterval) {
+        landing = nil
+        start = time
+        origin = y
+        previousY = y
+        lastStep = 0
+        coasting = false
+    }
+
+    func reset() {
+        start = nil
+        landing = nil
+    }
+
+    func landed(at y: CGFloat, visible: Bool, time: CFTimeInterval) {
+        defer { start = nil }
+        guard let start, visible, time - start > 0.4, abs(y - origin) > 500 else { landing = nil; return }
+        landing = y
+    }
+
+    func target(for proposed: CGFloat) -> CGFloat {
+        defer { landing = nil }
+        guard let landing, abs(landing - proposed) < 105 else { return proposed }
+        return landing
+    }
+
+    // The native index advances by relative steps during a hold. On release
+    // tvOS animates to an absolute destination. Adding distance during that
+    // animation would overshoot it and then rebound on the following frame.
+    func advance(_ page: UIScrollView, time: CFTimeInterval) {
+        guard let start, !coasting, !adjusting else { return }
+        let y = page.contentOffset.y
+        let distance = y - previousY
+        guard distance != 0 else { return }
+        previousY = y
+        let elapsed = time - start
+        guard elapsed > 0.4, abs(y - origin) > page.bounds.height else { return }
+        guard abs(distance) >= 20, abs(distance) < page.bounds.height / 2,
+              lastStep == 0 || (lastStep * distance > 0 && abs(distance) >= abs(lastStep) * 0.95) else {
+            coasting = true
+            return
+        }
+        // Wait for a pair of steady steps. A long frame is not a speedup.
+        let prior = lastStep
+        lastStep = distance
+        guard prior != 0, abs(distance) <= abs(prior) * 1.1 else { return }
+        let extra = distance * min(0.5, (elapsed - 0.4) * 0.4)
+        let next = y + extra
+        guard next > 0, next < page.contentSize.height - page.bounds.height else { return }
+        adjusting = true
+        page.bounds.origin.y = next
+        previousY = page.contentOffset.y
+        adjusting = false
+    }
+}
+
+private struct TVLibraryLanding: ScrollTargetBehavior {
+    let scroll: TVLibraryScroll
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard Thread.isMainThread else { return }
+        MainActor.assumeIsolated {
+            target.rect.origin.y = scroll.target(for: target.rect.minY)
+        }
     }
 }
 #endif

@@ -44,7 +44,39 @@ final class TVControlReceiver {
         /// into the upcoming launch so the TV names the title immediately.
         var pendingOfferTitle: String?
         var commandBudget = WeFlixControlReceiverPolicy.CommandBudget()
-        var rateLimitNoticeAt: Date?
+        var receipts = WeFlixControlReceiptLog()
+        private var revision: Int64 = 0
+        private var writingProgress = false
+        private var pendingProgress: WeFlixControlPlaybackState?
+
+        /// Only the periodic playhead sample may be replaced. Every command,
+        /// first frame and title change still uses the transport's ordered FIFO.
+        func publish(_ snapshot: WeFlixControlPlaybackState, periodic: Bool = false) {
+            var state = snapshot
+            receipts.resetIfChanged(session: state.sessionId)
+            if !supports(WeFlixControlFeature.contextActions) { state.contextActions = nil }
+            if supports(WeFlixControlFeature.commandReceipt) {
+                revision += 1
+                state.revision = revision
+            }
+            guard periodic, supports(WeFlixControlFeature.commandReceipt) else {
+                pendingProgress = nil
+                session.enqueue(.state(state))
+                return
+            }
+            pendingProgress = state
+            guard !writingProgress else { return }
+            writingProgress = true
+            Task { [weak self] in
+                guard let self else { return }
+                defer { writingProgress = false }
+                while isAuthorized, let next = pendingProgress {
+                    pendingProgress = nil
+                    do { try await session.send(.state(next)) }
+                    catch { return }
+                }
+            }
+        }
 
         init(sequence: Int, session: WeFlixControlSession) {
             self.sequence = sequence
@@ -185,10 +217,17 @@ final class TVControlReceiver {
         do {
             let listener = try NWListener(using: WeFlixControlSession.tlsParameters())
             listener.service = NWListener.Service(
-                name: device.name,
+                // Let Bonjour register the system device name when UIKit
+                // only supplies the product name. Keep TXT for older phones.
+                name: device.name == "Apple TV" ? nil : device.name,
                 type: WeFlixControlProtocol.serviceType,
                 txtRecord: txt
             )
+            // Remote's roster names this TV the same way.
+            listener.serviceRegistrationUpdateHandler = { change in
+                guard case .add(.service(let name, _, _, _)) = change else { return }
+                WeFlixRemoteRoomName.registered(name)
+            }
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor in
                     await self?.accept(connection)
@@ -244,7 +283,7 @@ final class TVControlReceiver {
     private func refreshAdvertisement() {
         guard listener != nil,
               let serverId = RemotePlaybackIdentityManager.shared.effectiveServerId else { return }
-        let serverName = RemotePlaybackIdentityManager.shared.effectiveServerName ?? "Silo"
+        let serverName = RemotePlaybackIdentityManager.shared.effectiveServerName ?? "weflix"
         listenerGeneration += 1
         listener?.cancel()
         listener = nil
@@ -323,12 +362,12 @@ final class TVControlReceiver {
         }
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
-        playerViewModel?.onSiloControlStateChange = nil
+        playerViewModel?.onWeFlixControlStateChange = nil
         playerViewModel = viewModel
         playerContentId = contentId
         playerHandoffGeneration = pendingPlayerHandoffGeneration
         pendingPlayerHandoffGeneration = nil
-        viewModel.onSiloControlStateChange = { [weak self] in
+        viewModel.onWeFlixControlStateChange = { [weak self] in
             self?.playerStateDidChange()
         }
         if let transition = remoteTransition,
@@ -346,7 +385,7 @@ final class TVControlReceiver {
     func unregisterPlayer(_ viewModel: PlayerViewModel) {
         guard playerViewModel == nil || playerViewModel === viewModel else { return }
         let endingGeneration = playerHandoffGeneration
-        playerViewModel?.onSiloControlStateChange = nil
+        playerViewModel?.onWeFlixControlStateChange = nil
         playerViewModel = nil
         playerContentId = nil
         playerHandoffGeneration = nil
@@ -356,9 +395,13 @@ final class TVControlReceiver {
         if !isSwappingIdentityForHandoff, router?.presentedPlayer == nil, pendingHandoff == nil {
             clearRemoteTransition()
         }
-        refreshStandbyState()
-        broadcastState()
-        setPlaybackAdvertised(false)
+        // The incoming title already owns the presentation. Sending idle
+        // here would disconnect a phone before that player can register.
+        if !viewModel.isLiveChannelPlayback || router?.presentedPlayer == nil {
+            refreshStandbyState()
+            broadcastState()
+            setPlaybackAdvertised(false)
+        }
         switch WeFlixControlReceiverPolicy.playerExit(
             playerGeneration: endingGeneration,
             activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
@@ -468,7 +511,7 @@ final class TVControlReceiver {
         case .handoffOffer(let offer):
             guard (controller.negotiatedVersion ?? 0) >= 2, let controllerDeviceId = controller.deviceId else {
                 sendHandoffCancel(offer.requestId, reason: "version_unsupported",
-                                  message: "Update Silo on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                                  message: "Update weflix on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
             beginHandoff(offer, from: controller, controllerDeviceId: controllerDeviceId)
@@ -488,7 +531,7 @@ final class TVControlReceiver {
             pending.approvalSignal?.signalApproved()
         case .launch(let launch):
             guard controller.isAuthorized else {
-                sendError(code: "unauthorized", message: "Connect with a matching Silo account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                sendError(code: "unauthorized", message: "Connect with a matching weflix account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
             if (controller.negotiatedVersion ?? 0) >= 2 {
@@ -508,11 +551,7 @@ final class TVControlReceiver {
             handleLaunch(launch, from: controller)
         case .control(let command):
             guard controller.isAuthorized else {
-                sendError(code: "unauthorized", message: "Connect with a matching Silo account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
-                return
-            }
-            guard controller.commandBudget.allow() else {
-                noteRateLimited(controller)
+                sendError(code: "unauthorized", message: "Connect with a matching weflix account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
             handleControl(command, from: controller)
@@ -536,7 +575,7 @@ final class TVControlReceiver {
             controller.session.enqueue(.pong)
         case .pong:
             controller.missedHeartbeats = 0
-        case .state, .error, .handoffChallenge, .handoffReady:
+        case .state, .error, .handoffChallenge, .handoffReady, .commandReceipt:
             break
         case .close:
             closeController(controller.id, reason: nil, sendClose: false)
@@ -550,7 +589,7 @@ final class TVControlReceiver {
         guard hello.role == .phone,
               let version = WeFlixControlProtocol.negotiatedVersion(with: hello.supportedVersions),
               let serverId = hello.serverId, !serverId.isEmpty else {
-            sendError(code: "version_unsupported", message: "Update Silo on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+            sendError(code: "version_unsupported", message: "Update weflix on both devices to continue.", to: controller) // i18n-ignore: sent to the phone, English (D44)
             closeController(controller.id, reason: WeFlixControlCloseReason.unauthorized)
             return
         }
@@ -571,7 +610,7 @@ final class TVControlReceiver {
         // to complete server-mediated identity handoff.
         guard matchesServer || version >= 2 else {
             sendError(code: "server_mismatch",
-                      message: "This Apple TV is connected to a different Silo server.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                      message: "This Apple TV is connected to a different weflix server.", to: controller) // i18n-ignore: sent to the phone, English (D44)
             closeController(controller.id, reason: WeFlixControlCloseReason.unauthorized)
             return
         }
@@ -863,6 +902,10 @@ final class TVControlReceiver {
         } else if manager.activeIdentity != nil {
             stopRemotePlayback(preserveTransition: true)
         }
+        // A live stream has no registered library model. Its grant still
+        // belongs to the outgoing profile.
+        let stream = LiveTVStore.shared.stream
+        await stream.stopBeforeSwitch {}
         // Also covers a stop an earlier, replaced handoff started.
         if let cleanup = playerCleanupTask {
             await cleanup.value
@@ -871,7 +914,7 @@ final class TVControlReceiver {
         try Task.checkCancellation()
         // Something started playing on the TV meanwhile; swapping the identity
         // now would strand that player's session instead.
-        guard playerViewModel == nil else { throw PlaybackStartedDuringHandoff() }
+        guard playerViewModel == nil, stream.channel == nil else { throw PlaybackStartedDuringHandoff() }
         if manager.activeIdentity != nil {
             await manager.end()
         }
@@ -893,7 +936,7 @@ final class TVControlReceiver {
     ) -> WeFlixControlNowPlayingSummary? {
         let nowPlaying = nowPlayingSummary()
         let needsConsent = WeFlixControlReceiverPolicy.needsReplaceConfirmation(
-            titleOnScreen: isTitleOnScreen,
+            titleOnScreen: isTitleOnScreen || LiveTVStore.shared.stream.channel != nil,
             playingUnderOfferedProfile: isPlaying(underProfileOf: offer),
             replaceConfirmed: WeFlixControlReceiverPolicy.confirmationCovers(
                 onScreenContentId: nowPlaying.contentId,
@@ -979,7 +1022,8 @@ final class TVControlReceiver {
     }
 
     private func nowPlayingSummary() -> WeFlixControlNowPlayingSummary {
-        let state = playerViewModel?.makeSiloControlPlaybackState(contentId: playerContentId)
+        let state = playerViewModel?.makeWeFlixControlPlaybackState(contentId: playerContentId)
+        let channel = LiveTVStore.shared.stream.channel
         let identity = RemotePlaybackIdentityManager.shared.activeIdentity
         let startedByPhone = identity != nil && playerHandoffGeneration == identity?.generationID
         // Under a borrowed identity only its own name is right. Phones that
@@ -987,8 +1031,8 @@ final class TVControlReceiver {
         // says "Someone" rather than naming the TV's own profile.
         let profileName = identity.map(\.profileName) ?? CurrentProfileStore.shared.profile?.name
         return WeFlixControlNowPlayingSummary(
-            contentId: state?.contentId ?? playerContentId,
-            title: state?.title ?? "a title", // i18n-ignore: sent to the phone (D44, D50)
+            contentId: state?.contentId ?? playerContentId ?? channel?.id,
+            title: state?.title ?? channel?.displayName ?? "a title", // i18n-ignore: sent to the phone (D44, D50)
             subtitle: state?.subtitle,
             profileName: profileName,
             controllerName: startedByPhone ? identity?.controllerDeviceName : nil
@@ -1008,7 +1052,7 @@ final class TVControlReceiver {
             serverIdentity: launchIdentity
         ) else {
             sendError(code: "server_mismatch",
-                      message: "This Apple TV is connected to a different Silo server.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                      message: "This Apple TV is connected to a different weflix server.", to: controller) // i18n-ignore: sent to the phone, English (D44)
             return
         }
 
@@ -1056,12 +1100,13 @@ final class TVControlReceiver {
                playerGeneration: playerHandoffGeneration, activeGeneration: generation,
                playerIsDisposed: player.needsReplacementForPresentation,
                playerIsWatchParty: player.isWatchPartyPlayback,
+               playerIsChannel: player.isLiveChannelPlayback,
                launchUsesOwnIdentity: launchUsesOwnIdentity
            ) {
             readyTimeoutTask?.cancel()
             readyTimeoutTask = nil
             playerContentId = playback.contentId
-            player.replaceSiloControlPlayback(playback, titleHint: resolvedTitle)
+            player.replaceWeFlixControlPlayback(playback, titleHint: resolvedTitle)
             DiagnosticsCoordinator.recordBreadcrumb(
                 category: .playback, tag: "WeFlixControl",
                 message: "remote playback replaced in existing player" // i18n-ignore: sent to the phone, English (D44)
@@ -1088,49 +1133,87 @@ final class TVControlReceiver {
             posterURL: cachedDetail?.posterUrl,
             backdropURL: cachedDetail?.backdropUrl
         )
+        // Queue the new presentation before stopping either channel mode.
+        // The root waits for both grant retirement and cover dismissal.
+        if router?.presentedPlayer != nil {
+            LiveTVStore.shared.stream.stop()
+        }
         broadcast(.state(placeholderState(contentId: playback.contentId, title: resolvedTitle ?? "Loading", isLoading: true))) // i18n-ignore: sent to the phone, English (D44)
     }
 
     private func handleControl(_ command: WeFlixControlCommand, from controller: Controller) {
-        // .stop goes through the receiver, so it also clears a title still loading (no player registered yet).
+        let receiptId = controller.supports(WeFlixControlFeature.commandReceipt) ? command.commandId : nil
+        func reply(_ failure: String? = nil, message: String = "", remember: Bool = true) {
+            if let receiptId {
+                let result = WeFlixControlCommandReceipt(commandId: receiptId, accepted: failure == nil, code: failure)
+                if remember { controller.receipts.record(result) }
+                controller.session.enqueue(.commandReceipt(result))
+            } else if let failure {
+                sendError(code: failure, message: message, to: controller)
+            }
+        }
+
+        switch controller.receipts.admit(command, receiptId: receiptId, session: playerViewModel?.currentRemoteSessionId,
+                                         budget: &controller.commandBudget) {
+        case .replay(let prior):
+            controller.session.enqueue(.commandReceipt(prior))
+            return
+        case .ignored:
+            return
+        case .rateLimited:
+            Self.logger.info("control: rate-limiting a controller")
+            reply("rate_limited", message: "Too many commands. Slow down and try again.", remember: false) // i18n-ignore: sent to the phone, English (D44)
+            return
+        case .unusableId:
+            sendError(code: "command_failed", message: "The command ID is too long.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+            return
+        case .playbackChanged:
+            reply("command_failed", message: "Playback changed.", remember: false) // i18n-ignore: v2 LAN reply
+            return
+        case .perform: break
+        }
+        if command.name == .contextAction && !controller.supports(WeFlixControlFeature.contextActions) {
+            reply("command_failed", message: "Update the remote.") // i18n-ignore: v2 LAN reply
+            return
+        }
         if command.name == .stop {
+            reply()
             stopRemotePlayback()
             return
         }
-
         guard let playerViewModel else {
-            sendError(code: "player_not_ready", message: "The TV player is not ready yet.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+            reply("player_not_ready", message: "The TV player is not ready yet.") // i18n-ignore: v2 LAN reply
             return
         }
 
-        if command.name == .playNext, let nextEpisode = playerViewModel.nextUpEpisode {
-            setRemoteTransition(
-                TVRemotePlaybackTransition(
-                    kind: .switching,
-                    title: nextEpisode.remoteTitle,
-                    controllerName: controller.deviceName,
-                    contentId: nextEpisode.contentId
-                ),
-                timeout: Self.transitionTimeout
-            )
-        }
-
+        let next = playerViewModel.nextUpEpisode
         do {
-            try playerViewModel.applySiloControlCommand(command)
+            try playerViewModel.applyWeFlixControlCommand(command)
+            reply()
+            if command.name == .playNext || command.name == .contextAction,
+               let next, playerViewModel.isStartingNextUp {
+                let transition = TVRemotePlaybackTransition(
+                    kind: .switching, title: next.remoteTitle, controllerId: controller.id,
+                    controllerName: controller.deviceName, contentId: next.contentId
+                )
+                setRemoteTransition(transition, timeout: Self.transitionTimeout)
+                if playerViewModel.isAdvancingShuffle {
+                    playerViewModel.onRemoteShuffleResult = { [weak self, weak controller] actual in
+                        guard let self, remoteTransition?.id == transition.id else { return }
+                        if actual != next.contentId { clearRemoteTransition() }
+                        if actual == nil, let controller {
+                            sendError(code: "command_failed",
+                                      message: AppLanguage.inEnglish { AppLanguage.string(.upNextShuffleContinueFailed) },
+                                      to: controller)
+                        }
+                        broadcastState()
+                    }
+                }
+            }
             broadcastState()
         } catch {
-            sendError(code: "command_failed", message: error.localizedDescription, to: controller)
+            reply("command_failed", message: error.localizedDescription)
         }
-    }
-
-    /// Tells a controller over its command budget once a second at most;
-    /// replying to every dropped command would only add to the flood.
-    private func noteRateLimited(_ controller: Controller) {
-        let now = Date()
-        if let last = controller.rateLimitNoticeAt, now.timeIntervalSince(last) < 1 { return }
-        controller.rateLimitNoticeAt = now
-        Self.logger.info("control: rate-limiting a controller")
-        sendError(code: "rate_limited", message: "Too many commands. Slow down and try again.", to: controller) // i18n-ignore: sent to the phone, English (D44)
     }
 
     // MARK: - Teardown and authorization
@@ -1139,6 +1222,7 @@ final class TVControlReceiver {
     /// the temporary identity, or the other controllers.
     private func closeController(_ id: UUID, reason: String?, sendClose: Bool = true) {
         guard let controller = controllers.removeValue(forKey: id) else { return }
+        controller.isAuthorized = false
         controller.heartbeatTask?.cancel(); controller.heartbeatTask = nil
         controller.authWatchdogTask?.cancel(); controller.authWatchdogTask = nil
         if pendingHandoff?.controllerId == id {
@@ -1179,7 +1263,8 @@ final class TVControlReceiver {
             isSwappingIdentityForHandoff = false
             clearRemoteTransition()
         }
-        playerViewModel?.onSiloControlStateChange = nil
+        LiveTVStore.shared.stream.stop()
+        playerViewModel?.onWeFlixControlStateChange = nil
         playerViewModel?.stopAndClose()
         playerViewModel = nil
         playerContentId = nil
@@ -1324,7 +1409,7 @@ final class TVControlReceiver {
                 sendState(to: controller)
             } else if !controller.isAuthorized, wasAuthorized, !ownIdentityEnded {
                 sendError(code: "server_mismatch",
-                          message: "This Apple TV is now playing from a different Silo server.", // i18n-ignore: sent to the phone, English (D44)
+                          message: "This Apple TV is now playing from a different weflix server.", // i18n-ignore: sent to the phone, English (D44)
                           to: controller)
             }
         }
@@ -1377,7 +1462,8 @@ final class TVControlReceiver {
         stateTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
-                self?.broadcastState()
+                guard !Task.isCancelled else { return }
+                self?.broadcastState(periodic: true)
             }
         }
     }
@@ -1387,7 +1473,7 @@ final class TVControlReceiver {
             nowPlayingMetadata.track(contentId: nil)
             return idleState()
         }
-        var state = playerViewModel.makeSiloControlPlaybackState(contentId: playerContentId)
+        var state = playerViewModel.makeWeFlixControlPlaybackState(contentId: playerContentId)
         // Follows the live content ID, so an autoplayed next episode drops
         // the previous title's poster on its first tick.
         nowPlayingMetadata.track(contentId: state.contentId)
@@ -1398,20 +1484,27 @@ final class TVControlReceiver {
     }
 
     /// Built once per tick and shared by every authorized controller.
-    private func broadcastState() {
+    private func broadcastState(periodic: Bool = false) {
         guard controllers.values.contains(where: \.isAuthorized) else { return }
-        broadcast(.state(currentState()))
+        let snapshot = currentState()
+        for controller in controllers.values where controller.isAuthorized {
+            controller.publish(snapshot, periodic: periodic)
+        }
     }
 
     private func sendState(to controller: Controller) {
         guard controller.isAuthorized else { return }
-        controller.session.enqueue(.state(currentState()))
+        controller.publish(currentState())
     }
 
     /// Sends `message` to every authorized controller.
     private func broadcast(_ message: WeFlixControlMessage) {
         for controller in controllers.values where controller.isAuthorized {
-            controller.session.enqueue(message)
+            if case .state(let snapshot) = message {
+                controller.publish(snapshot)
+            } else {
+                controller.session.enqueue(message)
+            }
         }
     }
 

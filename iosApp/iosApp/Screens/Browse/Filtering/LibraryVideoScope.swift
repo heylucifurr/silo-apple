@@ -4,13 +4,11 @@ import Foundation
 enum LibraryVideoScope: String, Hashable {
     case movie, series
 
-    /// Reuses ``WeFlixMediaType`` so every spelling it accepts (e.g. `tvshows`,
-    /// `episodes`) stays in scope; `film` is an extra movie alias.
+    /// Match the same video types as saved lists, Home and direct playback.
     func contains(_ type: String) -> Bool {
         switch self {
         case .movie:
             return WeFlixMediaType.isMovieLibrary(type)
-                || type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "film"
         case .series:
             return WeFlixMediaType.isSeries(type) || WeFlixMediaType.isEpisode(type)
         }

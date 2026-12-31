@@ -26,6 +26,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>me.weflix</string>
+				<string>silo</string>
 			</array>
 		</dict>
 	</array>

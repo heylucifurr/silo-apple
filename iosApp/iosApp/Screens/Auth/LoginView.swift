@@ -18,6 +18,9 @@ struct LoginView: View {
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.weFlixVerticalToolbarEdge) private var verticalToolbarEdge
+    #endif
 
     private enum Field: Hashable { case username, password }
 
@@ -30,39 +33,7 @@ struct LoginView: View {
     var body: some View {
         // Leaving mid-sign-in would let the finished sign-in pull the app
         // back from server setup, so going back waits until it settles.
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
-            MarqueeTopBar {
-                MarqueeIconButton(systemImage: "chevron.backward",
-                                  accessibilityLabel: backLabel) {
-                    leave()
-                }
-            } trailing: {
-                if allowsServerChange {
-                    serverMenu
-                }
-            }
-        } content: {
-            // The wordmark fills the empty run above the form. The stage's column
-            // is bottom-anchored behind its own flexible spacer, so a spacer of
-            // our own does not split that gap — the logo has to be the flexible
-            // child, and then it centres in the space it absorbs.
-            WeFlixWordmarkView(width: 180)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            MarqueeHeadline(
-                title: AppLanguage.string(.signInTitle),
-                // An expired session says why sign-in is back on screen.
-                lead: router.loginNotice?.message(serverName: server.serverName)
-                    ?? addingLead
-                    ?? server.branding?.loginSubtitle ?? AppLanguage.string(.signInLead(server.serverName))
-            )
-            options
-                .padding(.top, 24)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.error)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.networkSignInError)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.discovery)
-                .sensoryFeedback(.error, trigger: viewModel.error) { _, error in error != nil }
-                .sensoryFeedback(.error, trigger: viewModel.networkSignInError) { _, error in error != nil }
-        }
+        stage
         .task {
             MarqueeScene.shared.focus = .account
             MarqueeScene.shared.personalTint = nil
@@ -92,7 +63,76 @@ struct LoginView: View {
         .navigationDestination(isPresented: $showsForgotPassword) {
             ForgotPasswordView(login: viewModel.username)
         }
+    }
+
+    @ViewBuilder
+    private var stage: some View {
+        #if os(iOS)
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+            signInContent
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: leave) {
+                    Label(backLabel, systemImage: "chevron.backward")
+                }
+                .disabled(viewModel.isBusy)
+                .accessibilityLabel(backLabel)
+            }
+            if allowsServerChange {
+                ToolbarItem(placement: .topBarTrailing) {
+                    if verticalToolbarEdge != nil {
+                        verticalServerMenu
+                    } else {
+                        serverMenu
+                    }
+                }
+                .weFlixHiddenToolbarBackgroundIfHorizontal(verticalToolbarEdge == nil)
+            }
+        }
+        .marqueeTransparentNavigation(showsNavigationBar: true)
+        #else
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+            MarqueeTopBar {
+                MarqueeIconButton(systemImage: "chevron.backward",
+                                  accessibilityLabel: backLabel) {
+                    leave()
+                }
+                .disabled(viewModel.isBusy)
+            } trailing: {
+                if allowsServerChange {
+                    serverMenu
+                }
+            }
+        } content: {
+            signInContent
+        }
         .marqueeTransparentNavigation()
+        #endif
+    }
+
+    @ViewBuilder
+    private var signInContent: some View {
+        // The wordmark fills the empty run above the form. The stage's column
+        // is bottom-anchored behind its own flexible spacer, so a spacer of
+        // our own does not split that gap — the logo has to be the flexible
+        // child, and then it centres in the space it absorbs.
+        WeFlixWordmarkView(width: 180)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        MarqueeHeadline(
+            title: AppLanguage.string(.signInTitle),
+            // An expired session says why sign-in is back on screen.
+            lead: router.showsSessionExpired
+                ? AppLanguage.string(.signInExpired(server.serverName))
+                : addingLead ?? server.branding?.loginSubtitle ?? AppLanguage.string(.signInLead(server.serverName))
+        )
+        options
+            .padding(.top, 24)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.error)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.networkSignInError)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.discovery)
+            .sensoryFeedback(.error, trigger: viewModel.error) { _, error in error != nil }
+            .sensoryFeedback(.error, trigger: viewModel.networkSignInError) { _, error in error != nil }
     }
 
     static var noSignInText: String { AppLanguage.string(.signInErrorNoUsableMethod) }
@@ -115,15 +155,19 @@ struct LoginView: View {
         return AppLanguage.string(.signInAddingLead(server.serverName))
     }
 
+    private var serverOptions: some View {
+        Section(server.hostLabel) {
+            Button {
+                router.leaveSignInForServerSetup()
+            } label: {
+                Label(.signInUseDifferentServer, systemImage: "server.rack")
+            }
+        }
+    }
+
     private var serverMenu: some View {
         Menu {
-            Section(server.hostLabel) {
-                Button {
-                    router.leaveSignInForServerSetup()
-                } label: {
-                    Label(.signInUseDifferentServer, systemImage: "server.rack")
-                }
-            }
+            serverOptions
         } label: {
             MarqueeServerChipLabel(name: server.serverName, markURL: server.branding?.markURL)
         }
@@ -132,6 +176,21 @@ struct LoginView: View {
         .disabled(viewModel.isBusy)
         .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
     }
+
+    #if os(iOS)
+    /// Compact vertical-bar representation of `serverMenu` on Folded Duo and
+    /// Open Duo landscape, sitting natively beneath the Back button in the
+    /// trailing sidebar instead of floating next to the status indicators.
+    private var verticalServerMenu: some View {
+        Menu {
+            serverOptions
+        } label: {
+            Label(server.serverName, systemImage: "server.rack")
+        }
+        .disabled(viewModel.isBusy)
+        .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
+    }
+    #endif
 
     // MARK: - Options
 
@@ -310,7 +369,7 @@ struct LoginView: View {
             MarqueeFieldGroup(isError: viewModel.error != nil) {
                 MarqueeTextField(
                     systemImage: "person",
-                    placeholder: AppLanguage.string(.tvSignInFormUsernamePlaceholder),
+                    placeholder: AppLanguage.string(.signInForgotLoginPlaceholder),
                     text: $viewModel.username,
                     focus: $focusedField,
                     equals: .username,

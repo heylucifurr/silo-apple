@@ -1,4 +1,3 @@
-#if os(iOS) || os(tvOS)
 import SwiftUI
 
 extension WatchPartySession {
@@ -62,13 +61,16 @@ struct WatchPartyBackdrop: View {
     var isPoster = false
     /// Spoiler protection for an unwatched episode's still.
     var hidesStill = false
+    /// Drawn here before `url`; see `AsyncImageView.fallbackUrl`.
+    var fallbackUrl: String? = nil
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 Color.weFlixBackground
                 if let url, !url.isEmpty {
-                    AsyncImageView(url: url, thumbhash: thumbhash, contentMode: .fill, placeholderStyle: .clear)
+                    AsyncImageView(url: url, thumbhash: thumbhash, contentMode: .fill, placeholderStyle: .clear,
+                                   fallbackUrl: fallbackUrl)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
                         .blur(radius: isPoster ? 28 : (hidesStill ? EpisodeSpoilerBlur.radius : 0))
@@ -134,7 +136,7 @@ struct WatchPartyCodePill: View {
                 .font(.system(size: WatchPartyMetrics.code * 0.8, weight: .medium))
                 .foregroundStyle(isFocused ? Color.black.opacity(0.6) : Color.weFlixSecondaryText)
         }
-        #if os(iOS)
+        #if !os(tvOS)
         .foregroundStyle(isFocused ? Color.black : Color.weFlixOnSurface)
         .padding(.horizontal, WatchPartyMetrics.code * 0.75)
         .padding(.vertical, WatchPartyMetrics.code * 0.4)
@@ -401,7 +403,7 @@ struct WatchPartyButtonStyle: ButtonStyle {
     }
 }
 
-#if os(iOS)
+#if !os(tvOS)
 private struct WatchPartyButtonBody: View {
     let configuration: ButtonStyle.Configuration
     let kind: WatchPartyButtonKind
@@ -410,12 +412,12 @@ private struct WatchPartyButtonBody: View {
 
     var body: some View {
         configuration.label
-            .font(.system(size: fontSize, weight: .semibold))
+            .font(.system(size: 17, weight: .semibold))
             // A label that wraps (longer translations) stays centered.
             .multilineTextAlignment(.center)
             .foregroundStyle(foreground)
-            .frame(maxWidth: maxWidth, minHeight: height)
-            .padding(.horizontal, horizontalPadding)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.horizontal, 16)
             .background(shape.fill(background))
             .overlay(shape.stroke(border, lineWidth: 1))
             .scaleEffect(isFocused ? 1.05 : (configuration.isPressed ? 0.98 : 1))
@@ -424,10 +426,6 @@ private struct WatchPartyButtonBody: View {
             .animation(.easeOut(duration: WeFlixTheme.fastDuration), value: configuration.isPressed)
     }
 
-    private var fontSize: CGFloat { 17 }
-    private var height: CGFloat { 52 }
-    private var horizontalPadding: CGFloat { 16 }
-    private var maxWidth: CGFloat? { .infinity }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
 
     private var foreground: Color {
@@ -486,7 +484,7 @@ struct WatchPartyBanner: View {
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             text
                 .font(.system(size: WatchPartyMetrics.caption + 1))
-                .foregroundStyle(tone == .warning ? Color(hex: "#F5C563") : Color.weFlixOnSurface)
+                .foregroundStyle(tone == .warning ? Color.weFlixStatusWarning : Color.weFlixOnSurface)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, WatchPartyMetrics.caption)
@@ -525,4 +523,3 @@ struct WatchPartyPoster: View {
         .accessibilityHidden(true)
     }
 }
-#endif

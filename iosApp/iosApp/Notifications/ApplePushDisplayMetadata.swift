@@ -630,7 +630,7 @@ enum ApplePushDisplayOutcomeLog {
 
 /// The extension can't reach `AppLanguage`, so it reads the language the app
 /// last showed from the shared defaults the app stores it in, and names it on
-/// the display request like every other Silo request.
+/// the display request like every other WeFlix request.
 enum ApplePushDisplayLanguage {
     /// `AppLanguage.displayedTagKey`.
     static let displayedTagKey = "appLanguage.displayed.v1"

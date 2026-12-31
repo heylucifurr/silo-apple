@@ -9,10 +9,6 @@ import UIKit
 struct TVTrailersRail: View {
     let entries: [TrailerRailEntry]
     let onSelect: (TrailerRailEntry) -> Void
-    /// Series uses a ring-only focus treatment so lateral movement cannot
-    /// make the parent vertical viewport chase a newly scaled card. Movie
-    /// pages retain the existing 1.05 lift through this default.
-    var focusScale: CGFloat = 1.05
     /// Non-zero changes explicitly hand focus into the first trailer when a
     /// Series has no cast rail above it.
     var focusRequest = 0
@@ -42,7 +38,6 @@ struct TVTrailersRail: View {
                 ForEach(entries) { entry in
                     TVTrailerCard(
                         entry: entry,
-                        focusScale: focusScale,
                         onSelect: { onSelect(entry) }
                     )
                         .focused($focusedEntryId, equals: entry.id)
@@ -69,31 +64,23 @@ struct TVTrailersRail: View {
 
 private struct TVTrailerCard: View {
     let entry: TrailerRailEntry
-    let focusScale: CGFloat
     let onSelect: () -> Void
-
-    private let cardWidth: CGFloat = 470
-    private let thumbHeight: CGFloat = 264
-    private let thumbCornerRadius: CGFloat = 18
 
     var body: some View {
         Button(action: onSelect) {
-            TrailerCardLabel(
-                entry: entry,
-                cardWidth: cardWidth,
-                thumbHeight: thumbHeight,
-                thumbCornerRadius: thumbCornerRadius
-            )
+            TrailerCardLabel(entry: entry)
         }
-        .buttonStyle(TVCardFocusButtonStyle(scale: focusScale))
+        // No lift: a scaled card makes the page's vertical scroll chase it.
+        .buttonStyle(TVCardFocusButtonStyle(scale: 1.0))
     }
 }
 
 private struct TrailerCardLabel: View {
     let entry: TrailerRailEntry
-    let cardWidth: CGFloat
-    let thumbHeight: CGFloat
-    let thumbCornerRadius: CGFloat
+
+    private let cardWidth: CGFloat = 470
+    private let thumbHeight: CGFloat = 264
+    private let thumbCornerRadius: CGFloat = 18
 
     @Environment(\.isFocused) private var isFocused
 
@@ -180,72 +167,6 @@ private struct TrailerCardLabel: View {
                 .foregroundColor(.white)
         }
         .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-    }
-}
-
-// MARK: - Fetch status pill
-
-/// Feedback for the "Find Trailers" action, shown under the hero's action
-/// column. The 10-foot counterpart of `PhoneTrailerStatusPill`, with the
-/// same behavior: the copy comes from `TrailerFetchCoordinator
-/// .statusMessage`, and the terminal outcomes (cooldown / disabled /
-/// nothing found) clear themselves after a beat so a dead end never becomes
-/// permanent furniture on the page. While the fetch runs the pill persists,
-/// because the poll can take a while and the spinner is the only sign
-/// anything is happening.
-///
-/// Explicitly non-focusable: it renders inside the hero's action focus
-/// section and must never become a stop on the way down from Play.
-struct TVTrailerStatusPill: View {
-    let message: String
-    /// True while the request or poll is in flight — spinner instead of a
-    /// glyph, and no auto-dismiss.
-    let isFetching: Bool
-    /// Invoked once a terminal message has been visible long enough; the
-    /// owner acknowledges it on the coordinator.
-    let onAutoDismiss: () -> Void
-
-    /// Matches the phone pill's terminal floor so full sentences can be read.
-    private static let terminalVisibleDuration: TimeInterval = 3
-
-    var body: some View {
-        HStack(spacing: 14) {
-            if isFetching {
-                ProgressView()
-                    .tint(.weFlixOnSurface)
-            } else {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundColor(.weFlixOnSurface)
-            }
-
-            Text(message)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(.weFlixOnSurface)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 26)
-        .padding(.vertical, 14)
-        .background(Capsule().fill(Color.black.opacity(0.55)))
-        .overlay(
-            Capsule()
-                .stroke(Color.white.opacity(0.18), lineWidth: 1.2)
-        )
-        .focusable(false)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(message)
-        // Keyed on the copy *and* the phase so the timer restarts when
-        // "Finding trailers…" is replaced by its outcome.
-        .task(id: dismissKey) {
-            guard !isFetching else { return }
-            try? await Task.sleep(for: .seconds(Self.terminalVisibleDuration))
-            guard !Task.isCancelled else { return }
-            onAutoDismiss()
-        }
-    }
-
-    private var dismissKey: String {
-        "\(isFetching)|\(message)"
     }
 }
 

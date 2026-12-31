@@ -8,6 +8,7 @@ struct SectionCatalogView: View {
     var onClose: (() -> Void)? = nil
 
     @State private var viewModel = SectionCatalogViewModel()
+    @State private var shuffleLauncher = ShuffleLauncher()
     @Environment(AppRouter.self) private var router
     /// The app language, so a switch re-renders the title.
     @Environment(\.locale) private var locale
@@ -54,7 +55,7 @@ struct SectionCatalogView: View {
             if let onClose {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(action: onClose) {
-                        Image(systemName: "xmark")
+                        Label(.rowPageClose, systemImage: "xmark")
                     }
                     .accessibilityLabel(Text(.rowPageClose))
                 }
@@ -68,17 +69,28 @@ struct SectionCatalogView: View {
         .refreshable {
             await load(reset: true)
         }
+        .shuffleFailureAlert(shuffleLauncher)
     }
 
     private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: WeFlixTheme.padding) {
-                if let countLabel {
-                    Text(countLabel)
-                        .font(.weFlixCaption)
-                        .foregroundColor(.weFlixSecondaryText)
-                }
+                header
 
+                #if os(tvOS)
+                TVCatalogGrid(
+                    items: viewModel.items,
+                    isLoading: viewModel.isLoading,
+                    hasMore: viewModel.hasMore,
+                    onItemTap: { item in
+                        router.navigate(to: .itemDetail(browseItem: item, libraryId: libraryId))
+                    },
+                    onNearEnd: { _ in Task { await load(reset: false) } },
+                    // Shuffle above can be ready before or after the cards. The
+                    // page opens on its first card either way.
+                    focusRequest: target.isCollection ? 1 : 0
+                )
+                #else
                 CatalogGrid(
                     items: viewModel.items,
                     isLoading: viewModel.isLoading,
@@ -89,13 +101,51 @@ struct SectionCatalogView: View {
                     },
                     onLoadMore: {
                         Task { await load(reset: false) }
-                    }
+                    },
+                    placeholderAspect: target.cardAspect
                 )
+                #endif
             }
             .padding(.horizontal, WeFlixTheme.padding)
             .padding(.top, WeFlixTheme.smallPadding)
             .padding(.bottom, WeFlixTheme.largePadding)
         }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if showsShuffle || countLabel != nil {
+            HStack(spacing: 12) {
+                if showsShuffle {
+                    // Holds its place while the collection is looked up, so
+                    // the cards don't move when it appears.
+                    ShuffleButton(isStarting: shuffleLauncher.isStarting) {
+                        guard let scope = viewModel.shuffleScope else { return }
+                        shuffleLauncher.start(scope, router: router)
+                    }
+                    .disabled(viewModel.shuffleScope == nil)
+                    .opacity(viewModel.shuffleScope == nil ? 0 : 1)
+                    .accessibilityHidden(viewModel.shuffleScope == nil)
+                }
+                if let countLabel {
+                    Text(countLabel)
+                        .font(.weFlixCaption)
+                        .foregroundColor(.weFlixSecondaryText)
+                }
+                Spacer(minLength: 0)
+            }
+            #if os(tvOS)
+            // Up from any grid column reaches Shuffle.
+            .focusSection()
+            #endif
+        }
+    }
+
+    private var showsShuffle: Bool {
+        let shuffle = ShuffleFeatureStore.shared
+        if let scope = viewModel.shuffleScope { return shuffle.supports(scope.kind) }
+        return viewModel.isFindingShuffleScope
+            && (shuffle.supports(.userCollection) || shuffle.supports(.libraryCollection))
     }
 
     /// Shown once the whole row is loaded or the server knows its size.

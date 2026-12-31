@@ -17,6 +17,9 @@ enum APIv2Error: LocalizedError, Sendable {
     /// refused the call before it left the device, or a v2 route answered with
     /// the legacy listener's plain 404. Never routed to a v1 path instead.
     case serverUpdateRequired
+    /// The address belongs to WeFlix's Jellyfin compatibility listener rather
+    /// than the main WeFlix server API.
+    case jellyfinCompatEndpoint
     case invalidSubtitleResponse
     case invalidNotificationContinuation
     case incompleteAuthResponse
@@ -69,6 +72,8 @@ enum APIv2Error: LocalizedError, Sendable {
             return AppLanguage.string(.errorsAppleV2IncompleteRequestList)
         case .serverUpdateRequired:
             return UpdateRequirement.serverMessage
+        case .jellyfinCompatEndpoint:
+            return AppLanguage.string(.setupErrorJellyfinCompat)
         case .problem(let problem):
             if UpdateRequirement.isClientUpgradeRequired(problem) { return UpdateRequirement.appMessage }
             return problem.localized(problem.detail.isEmpty ? problem.title : problem.detail)
@@ -123,8 +128,24 @@ struct APIv2Client: Sendable {
     /// runs first and which throws on `.updateServer`, is the gate for
     /// explicit-URL operations.
     func setupStatus(serverURL: String) async throws -> APIv2SetupStatus {
-        try await mapErrors {
-            try await http.getUnauthenticated(serverURL: serverURL, path: "/api/v2/system/setup")
+        do {
+            return try await mapErrors {
+                try await http.getUnauthenticated(serverURL: serverURL, path: "/api/v2/system/setup")
+            }
+        } catch let error where Self.isUnclassifiedSetupNotFound(error) {
+            if await APIv2Probe(httpClient: http).isWeFlixJellyfinCompat(serverURL: serverURL) {
+                throw APIv2Error.jellyfinCompatEndpoint
+            }
+            throw error
+        }
+    }
+
+    private static func isUnclassifiedSetupNotFound(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.serverUpdateRequired, APIv2Error.httpStatus(404):
+            return true
+        default:
+            return false
         }
     }
 
@@ -147,8 +168,17 @@ struct APIv2Client: Sendable {
     }
 
     /// Account discovery is valid before selecting a household profile.
-    func userLibraries() async throws -> [APIv2UserLibrary] {
-        let collection: APIv2CatalogReadCollection<APIv2UserLibrary> = try await requestGet("/api/v2/user/libraries")
+    func userLibraries(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> [APIv2UserLibrary] {
+        let collection: APIv2CatalogReadCollection<APIv2UserLibrary>
+        if let expectedIdentity {
+            let raw = try await settingsResponse("/api/v2/user/libraries", expectedIdentity: expectedIdentity,
+                                                 profileRequired: true)
+            collection = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(
+                APIv2CatalogReadCollection<APIv2UserLibrary>.self, from: raw.data
+            )
+        } else {
+            collection = try await requestGet("/api/v2/user/libraries")
+        }
         return try collection.completeItems()
     }
 
@@ -171,10 +201,7 @@ struct APIv2Client: Sendable {
               await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
             throw HTTPError.requestIdentityChanged
         }
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = [.sortedKeys]
-        let body = try encoder.encode(patch)
+        let body = try Self.sortedSnakeCaseEncoder.encode(patch)
         let path = "/api/v2/profiles/\(try catalogPathSegment(id))"
         let identity = Self.requestIdentity(auth, profile: id)
         let response = try await tokenStore.withOwnerFence(auth) {
@@ -255,7 +282,7 @@ struct APIv2Client: Sendable {
     /// longer the captured one. The captured account URL is normalized; a
     /// caller's identity may carry the registry spelling, which HTTPClient
     /// normalizes the same way.
-    private static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
+    static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
                                                 matches identity: HTTPRequestIdentity?) throws {
         guard let expected else { return }
         let normalizedExpected = HTTPRequestIdentity(
@@ -276,10 +303,8 @@ struct APIv2Client: Sendable {
     @discardableResult
     func writeTrackPreference<Body: Encodable>(kind: TrackPreferenceKind, seriesId: String, body: Body,
                                               auth: CapturedOrdinaryRequestAuth) async throws -> Date? {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
         return try await mutateTrackPreference(kind: kind, seriesId: seriesId, method: "PUT",
-                                               body: encoder.encode(body), auth: auth)
+                                               body: Self.snakeCaseEncoder.encode(body), auth: auth)
     }
 
     /// `deleteAudioPreference` / `deleteSubtitlePreference`. The server
@@ -391,6 +416,11 @@ struct APIv2Client: Sendable {
         }
     }
 
+    func profileAvatarCatalog(locale: String) async throws -> ProfileAvatarCatalog {
+        try await householdRequest("GET", path: "/api/v2/profiles/avatar-catalog",
+            query: ["locale": locale], status: 200, namesProfile: false)
+    }
+
     func householdProfiles() async throws -> [UserProfile] {
         try await householdProfileList().profiles
     }
@@ -406,18 +436,17 @@ struct APIv2Client: Sendable {
         guard Set(rows.map(\.id)).count == rows.count else { throw APIv2Error.incompleteCollection }
         return HouseholdProfileList(profiles: rows.map(\.asUserProfile),
             requestsAllowedSupported: collection.requestsAllowedSupported == true,
+            farmAvatarsSupported: collection.farmAvatarsSupported == true,
             maxProfiles: collection.maxProfiles)
     }
 
     func createHouseholdProfile(_ body: CreateProfileRequestBody) async throws -> UserProfile {
         guard body.allowedLibraryIds.allSatisfy({ $0 > 0 }) else { throw APIv2Error.invalidCatalogQuery }
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
         let wire = APIv2ProfileCreate(name: body.name, avatar: body.avatar, pin: body.pin,
             isChild: body.isChild, maxContentRating: body.maxContentRating,
             libraryRestrictionsEnabled: body.libraryRestrictionsEnabled, allowedLibraryIds: body.allowedLibraryIds.map(String.init),
             requestsAllowed: body.requestsAllowed)
-        let row: APIv2Profile = try await householdRequest("POST", path: "/api/v2/profiles", body: encoder.encode(wire), status: 201)
+        let row: APIv2Profile = try await householdRequest("POST", path: "/api/v2/profiles", body: Self.snakeCaseEncoder.encode(wire), status: 201)
         return row.asUserProfile
     }
 
@@ -481,8 +510,7 @@ struct APIv2Client: Sendable {
             throw HTTPError.requestIdentityChanged
         }
         let identity = Self.requestIdentity(auth, profile: profile)
-        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
-        let data = try encoder.encode(body)
+        let data = try Self.snakeCaseEncoder.encode(body)
         let tag = session.tag
         let raw = try await tokenStore.withOwnerFence(auth) {
             try await mapErrors {
@@ -555,26 +583,29 @@ struct APIv2Client: Sendable {
             identity: identity, auth: auth)
     }
 
-    func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> APIv2CatalogResult {
+    func nextCatalogPage(_ continuation: APIv2CatalogContinuation,
+                         skipTotal: Bool = false) async throws -> APIv2CatalogResult {
         try await fetchCatalogPage(query: continuation.query, operation: continuation.operation,
             cursor: continuation.cursor, seen: continuation.seen,
-            identity: continuation.identity, auth: continuation.auth)
+            identity: continuation.identity, auth: continuation.auth, skipTotal: skipTotal)
     }
 
     private func fetchCatalogPage(query: APIv2CatalogQuery, operation: APIv2CatalogOperation,
         cursor: String?, seen: Set<String>, identity: HTTPRequestIdentity,
-        auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogResult {
+        auth: CapturedOrdinaryRequestAuth, skipTotal: Bool = false) async throws -> APIv2CatalogResult {
         try await gate()
         guard await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
             throw HTTPError.requestIdentityChanged
         }
         try Task.checkCancellation()
-        var parameters = try query.getParameters()
+        // skip_total is outside the cursor scope. Override only the request
+        // being sent: a later cursor restart needs the original query.
+        var pageQuery = query
+        if skipTotal { pageQuery.skipTotal = true }
+        var parameters = try pageQuery.getParameters()
         var body: Data?
         if operation == .query {
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
-            body = try encoder.encode(APIv2CatalogQueryBody(query: query, cursor: cursor))
+            body = try Self.snakeCaseEncoder.encode(APIv2CatalogQueryBody(query: pageQuery, cursor: cursor))
             parameters = query.artwork
         } else {
             guard (parameters["groups"]?.utf8.count ?? 0) <= 32768 else { throw APIv2Error.invalidCatalogQuery }
@@ -615,49 +646,23 @@ struct APIv2Client: Sendable {
     /// captured owner like the pages it positions.
     func catalogLetters(_ query: APIv2CatalogLettersQuery, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogLetters {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let body = try encoder.encode(query)
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "POST", path: "/api/v2/catalog/letters", body: body,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let identity = try await checkedProfileIdentity(auth)
+        let body = try Self.snakeCaseEncoder.encode(query)
+        let raw = try await sendProfileRequest("POST", path: "/api/v2/catalog/letters", body: body,
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         return try HTTPClient.makeJSONDecoder().decode(APIv2CatalogLetters.self, from: raw.data)
     }
 
     /// Facets depend on the viewer's library access, so the read is bound to
     /// the caller's captured owner like the other catalog reads.
-    func catalogFilters(libraryId: String?, includeTechnical: Bool = true,
+    func catalogFilters(libraryId: String?, source: String? = nil, includeTechnical: Bool = true,
                         auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogFilters {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
         var query: [String: String] = [:]
+        if let source { query["source"] = source }
         if let libraryId { query["library_id"] = libraryId }
         if !includeTechnical { query["skip_technical"] = "true" }
-        let requestQuery = query
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/catalog/filters", query: requestQuery,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        let raw = try await profileCatalogRead(path: "/api/v2/catalog/filters", query: query, auth: auth)
         return try HTTPClient.makeJSONDecoder().decode(APIv2CatalogFilters.self, from: raw.data)
     }
 
@@ -667,35 +672,53 @@ struct APIv2Client: Sendable {
             throw HTTPError.requestIdentityChanged
         }
         let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/catalog/search/capabilities",
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: "/api/v2/catalog/search/capabilities",
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         return try HTTPClient.makeJSONDecoder().decode(APIv2CatalogSearchCapabilities.self, from: raw.data)
+    }
+
+    static let catalogBatchLimit = 100
+
+    /// Read the same unscoped memberships as the two single-item GETs.
+    /// Cards can be missing or out of order, so match only requested IDs.
+    func catalogMemberships(ids: [String], auth: CapturedOrdinaryRequestAuth) async throws -> [String: APIv2CatalogMembership] {
+        try await gate()
+        let identity = try await checkedProfileIdentity(auth)
+        var requested = Set(ids)
+        guard (1...Self.catalogBatchLimit).contains(ids.count), requested.count == ids.count,
+              !ids.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw APIv2Error.invalidCatalogQuery
+        }
+        let body = try Self.snakeCaseEncoder.encode(["ids": ids])
+        let raw = try await sendProfileRequest("POST", path: "/api/v2/catalog/items/batch",
+            body: body, identity: identity, auth: auth)
+        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        struct Card: Decodable {
+            let contentId: String
+            let userState: APIv2CatalogMembership?
+        }
+        struct Batch: Decodable {
+            let items: [Card]
+            let missingIds: [String]?
+        }
+        let batch = try HTTPClient.makeJSONDecoder().decode(Batch.self, from: raw.data)
+        requested.subtract(batch.missingIds ?? [])
+        var states: [String: APIv2CatalogMembership] = [:]
+        for item in batch.items where requested.remove(item.contentId) != nil {
+            states[item.contentId] = item.userState
+        }
+        return states
     }
 
     /// The Collections tab as the captured profile sees it: curated
     /// collections, their groups, and the profile's opted-in personal ones.
     func libraryCollectionTab(libraryId: String, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2LibraryCollectionTab {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/library/\(try catalogPathSegment(libraryId))/collections"
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: path,
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         let tab = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2LibraryCollectionTab.self, from: raw.data)
         guard tab.libraryId == libraryId else { throw APIv2Error.incompleteCatalogRead }
@@ -727,12 +750,7 @@ struct APIv2Client: Sendable {
     private func setMembership(method: String, collection: String, id: String,
                                auth: CapturedOrdinaryRequestAuth) async throws {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let raw = try await tokenStore.withOwnerFence(auth) {
             try await mapErrors {
                 try await http.requestData(method: method, path: "/api/v2/\(collection)/\(try catalogPathSegment(id))",
@@ -743,15 +761,28 @@ struct APIv2Client: Sendable {
         guard raw.statusCode == 204 else { throw APIv2Error.httpStatus(raw.statusCode) }
     }
 
+    /// Older servers answer only one membership at a time. The caller
+    /// limits each group to six episodes and checks the page between groups.
+    func legacyMemberships(ids: ArraySlice<String>, auth: CapturedOrdinaryRequestAuth) async -> [String: APIv2CatalogMembership] {
+        await withTaskGroup(of: (String, APIv2CatalogMembership).self) { group in
+            for id in ids {
+                group.addTask {
+                    async let favorite = try? personalMembership(id: id, watchlist: false, auth: auth)
+                    async let watchlist = try? personalMembership(id: id, watchlist: true, auth: auth)
+                    return await (id, APIv2CatalogMembership(isFavorite: favorite, inWatchlist: watchlist))
+                }
+            }
+            var states: [String: APIv2CatalogMembership] = [:]
+            for await (id, state) in group { states[id] = state }
+            return states
+        }
+    }
+
     /// Membership reads return an entry on 200 and absence on 404, never legacy 204.
     func personalMembership(id: String, watchlist: Bool, auth: CapturedOrdinaryRequestAuth?) async throws -> Bool {
         try await gate()
-        guard let auth, let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        guard let auth else { throw HTTPError.requestIdentityChanged }
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/\(watchlist ? "watchlist" : "favorites")/\(try catalogPathSegment(id))"
         let raw = try await tokenStore.withOwnerFence(auth) {
             try await mapErrors {
@@ -775,21 +806,7 @@ struct APIv2Client: Sendable {
     }
 
     func discover(artwork: [String: String], auth: CapturedOrdinaryRequestAuth) async throws -> [APIv2DiscoverRow] {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/recommendations/discover", query: artwork,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        let raw = try await profileCatalogRead(path: "/api/v2/recommendations/discover", query: artwork, auth: auth)
         let collection = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2CatalogReadCollection<APIv2DiscoverRow>.self, from: raw.data)
         let rows = try collection.completeItems()
         guard rows.allSatisfy({ row in
@@ -815,17 +832,11 @@ struct APIv2Client: Sendable {
         // The server matches `progress_updated_at` exactly, so send the card's value unchanged.
         let body = Body(progressUpdatedAt: surface == "continue_watching" ? progressUpdatedAt : nil,
                         seriesId: surface == "next_up" ? seriesId : nil)
-        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
-        let data = try encoder.encode(body)
+        let data = try Self.snakeCaseEncoder.encode(body)
         let identity = Self.requestIdentity(auth, profile: profile)
         let path = "/api/v2/home/dismissals/\(surface)/\(try catalogPathSegment(id))"
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "PUT", path: path, body: data,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("PUT", path: path, body: data,
+            identity: identity, auth: auth)
         guard raw.statusCode == 204 else { throw APIv2Error.httpStatus(raw.statusCode) }
     }
 
@@ -834,20 +845,11 @@ struct APIv2Client: Sendable {
     func librarySections(id: Int, artwork: [String: String], itemLimit: Int? = nil,
                          auth: CapturedOrdinaryRequestAuth) async throws -> APIv2LibrarySectionsRead {
         try await gate()
-        guard id > 0, let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/library/\(id)/sections",
-                    query: Self.sectionsQuery(artwork: artwork, itemLimit: itemLimit),
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        guard id > 0 else { throw HTTPError.requestIdentityChanged }
+        let identity = try await checkedProfileIdentity(auth)
+        let raw = try await sendProfileRequest("GET", path: "/api/v2/library/\(id)/sections",
+            query: Self.sectionsQuery(artwork: artwork, itemLimit: itemLimit),
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         return APIv2LibrarySectionsRead(libraryId: id, auth: auth, response: try Self.decodeSections(raw))
     }
@@ -855,22 +857,8 @@ struct APIv2Client: Sendable {
     /// `itemLimit` as in ``librarySections(id:artwork:itemLimit:auth:)``.
     func homeSections(artwork: [String: String], itemLimit: Int? = nil,
                       auth: CapturedOrdinaryRequestAuth) async throws -> APIv2HomeSectionsRead {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/home/sections",
-                    query: Self.sectionsQuery(artwork: artwork, itemLimit: itemLimit),
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        let raw = try await profileCatalogRead(path: "/api/v2/home/sections",
+            query: Self.sectionsQuery(artwork: artwork, itemLimit: itemLimit), auth: auth)
         return APIv2HomeSectionsRead(auth: auth, response: try Self.decodeSections(raw))
     }
 
@@ -885,13 +873,8 @@ struct APIv2Client: Sendable {
         try await gate()
         guard let profile = auth.profileId, !profile.isEmpty else { throw HTTPError.requestIdentityChanged }
         let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/home/capabilities",
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: "/api/v2/home/capabilities",
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         return try HTTPClient.makeJSONDecoder().decode(APIv2HomeCapabilities.self, from: raw.data)
     }
@@ -907,40 +890,19 @@ struct APIv2Client: Sendable {
 
     func calendar(start: String, end: String, filter: String, timezone: String,
                   auth: CapturedOrdinaryRequestAuth) async throws -> CalendarResponse {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/calendar", query: ["start": start, "end": end, "filter": filter, "timezone": timezone],
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        let raw = try await profileCatalogRead(path: "/api/v2/calendar",
+            query: ["start": start, "end": end, "filter": filter, "timezone": timezone], auth: auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(CalendarResponse.self, from: raw.data)
     }
 
     func similarCards(id: String, limit: Int, artwork: [String: String], auth: CapturedOrdinaryRequestAuth) async throws -> [BrowseItem] {
         try await gate()
-        guard (1...50).contains(limit), let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        guard (1...50).contains(limit) else { throw HTTPError.requestIdentityChanged }
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/recommendations/similar/\(try catalogPathSegment(id))"
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: artwork.merging(["limit": String(limit)]) { $1 },
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: path,
+            query: artwork.merging(["limit": String(limit)]) { $1 },
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         let collection = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2CatalogReadCollection<BrowseItem>.self, from: raw.data)
         let cards = try collection.completeItems()
@@ -972,22 +934,11 @@ struct APIv2Client: Sendable {
     private func trailerRequest(id: String, refresh: Bool, libraryId: String? = nil, artwork: [String: String] = [:],
                                 auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRawResponse {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/catalog/items/\(try catalogPathSegment(id))" + (refresh ? "/trailers/refresh" : "")
         let query = refresh ? [:] : catalogReadScope(libraryId: libraryId, artwork: artwork)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: refresh ? "POST" : "GET", path: path, query: query,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        return raw
+        return try await sendProfileRequest(refresh ? "POST" : "GET", path: path, query: query,
+            identity: identity, auth: auth)
     }
 
     func catalogItem(id: String, libraryId: String? = nil, fileId: String? = nil,
@@ -1007,6 +958,49 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
+    /// What `GET /api/v2/capabilities/unavailable-episodes` reports: whether
+    /// the server lists a season's fileless episodes (`available`), and a
+    /// series' fileless seasons (`unavailable_seasons`). A missing route
+    /// (older servers) throws, which callers read as unavailable.
+    func unavailableEpisodesSupport() async throws -> UnavailableEpisodesSupport {
+        let data = try await settingsRead("/api/v2/capabilities/unavailable-episodes", profileRequired: true)
+        let capability = try HTTPClient.makeJSONDecoder().decode(APIv2UnavailableEpisodesCapability.self, from: data)
+        let episodes = capability.state == "available" && capability.allowed != false
+        return UnavailableEpisodesSupport(episodes: episodes, seasons: episodes && capability.unavailableSeasons == true)
+    }
+
+    /// The series' seasons that no library has a file for, missing or
+    /// upcoming as of `today` (`YYYY-MM-DD`, the viewer's local date).
+    func catalogUnavailableSeasons(seriesId: String, libraryId: String? = nil, today: String,
+                                   artwork: [String: String] = [:]) async throws -> [UnavailableSeason] {
+        var query = catalogReadScope(libraryId: libraryId, artwork: artwork)
+        query["today"] = today
+        let response: APIv2CatalogReadCollection<UnavailableSeason> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seriesId))/unavailable-seasons",
+            query: query)
+        return try response.completeItems()
+    }
+
+    /// Every listed, dated episode of the season that has no file, aired or
+    /// not, in the season episode list's shape.
+    func catalogUnavailableEpisodes(seasonId: String, libraryId: String? = nil,
+                                    artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
+        let response: APIv2CatalogReadCollection<APIv2CatalogRead.Episode> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/unavailable-episodes",
+            query: catalogReadScope(libraryId: libraryId, artwork: artwork))
+        return try response.completeItems()
+    }
+
+    /// What a missing card offers for the season (`requestable` with the
+    /// createRequest body, `requested`, or `none`), and the owner it was
+    /// read for: a Request the card shows goes out for that owner only.
+    func catalogRequestState(seasonId: String, libraryId: String? = nil) async throws -> EpisodeGapSeasonRead {
+        let read: (value: EpisodeGapSeasonRequest, owner: CapturedOrdinaryRequestAuth) = try await catalogOwnedRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state",
+            query: catalogReadScope(libraryId: libraryId, artwork: [:]))
+        return EpisodeGapSeasonRead(answer: read.value, owner: read.owner)
+    }
+
     func catalogEpisodes(seriesId: String, seasonNumber: Int, libraryId: String? = nil,
                          artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
         guard seasonNumber >= 0 else { throw APIv2Error.invalidCatalogQuery }
@@ -1020,21 +1014,11 @@ struct APIv2Client: Sendable {
                          auth: CapturedOrdinaryRequestAuth) async throws -> [APIv2CatalogRead.Episode] {
         try await gate()
         guard seasonNumber >= 0 else { throw APIv2Error.invalidCatalogQuery }
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/catalog/series/\(try catalogPathSegment(seriesId))/seasons/\(seasonNumber)/episodes"
         let query = catalogReadScope(libraryId: libraryId, artwork: artwork)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: query,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: path, query: query,
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         let response = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2CatalogReadCollection<APIv2CatalogRead.Episode>.self, from: raw.data)
         return try response.completeItems()
@@ -1043,23 +1027,12 @@ struct APIv2Client: Sendable {
     func catalogSeasons(seriesId: String, libraryId: String? = nil, artwork: [String: String], includeArtwork: Bool? = nil,
                          auth: CapturedOrdinaryRequestAuth) async throws -> [APIv2CatalogRead.Season] {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/catalog/series/\(try catalogPathSegment(seriesId))/seasons"
         var query = catalogReadScope(libraryId: libraryId, artwork: artwork)
         if let includeArtwork { query["include_artwork"] = String(includeArtwork) }
-        let requestQuery = query
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: requestQuery,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: path, query: query,
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         let response = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2CatalogReadCollection<APIv2CatalogRead.Season>.self, from: raw.data)
         return try response.completeItems()
@@ -1090,24 +1063,9 @@ struct APIv2Client: Sendable {
     /// `people_media_scope`.
     func searchPeople(query: String, limit: Int, mediaScope: String?,
                       auth: CapturedOrdinaryRequestAuth) async throws -> [APIv2CatalogRead.Person] {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
         var params = ["q": query, "limit": String(limit)]
         if let mediaScope { params["media_scope"] = mediaScope }
-        let requestQuery = params
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/catalog/people", query: requestQuery,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        let raw = try await profileCatalogRead(path: "/api/v2/catalog/people", query: params, auth: auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url)
             .decode(APIv2CatalogReadCollection<APIv2CatalogRead.Person>.self, from: raw.data).items
     }
@@ -1115,20 +1073,8 @@ struct APIv2Client: Sendable {
     private func personRequest(id: String, method: String, auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRawResponse {
         try await gate()
         let path = "/api/v2/catalog/people/\(try catalogPathSegment(id))" + (method == "POST" ? "/refresh" : "")
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let response = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: method, path: path,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        return response
+        let identity = try await checkedProfileIdentity(auth)
+        return try await sendProfileRequest(method, path: path, identity: identity, auth: auth)
     }
 
     private func catalogReadScope(libraryId: String?, artwork: [String: String]) -> [String: String] {
@@ -1148,6 +1094,13 @@ struct APIv2Client: Sendable {
     }
 
     private func catalogRead<Value: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> Value {
+        try await catalogOwnedRead(path, query: query).value
+    }
+
+    /// A catalog read and the owner it was captured for.
+    private func catalogOwnedRead<Value: Decodable>(
+        _ path: String, query: [String: String] = [:]
+    ) async throws -> (value: Value, owner: CapturedOrdinaryRequestAuth) {
         try await gate()
         guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
@@ -1160,7 +1113,8 @@ struct APIv2Client: Sendable {
             }
         }
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
-        return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        let value = try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        return (value, auth)
     }
 
     // MARK: Active account/device authentication
@@ -1192,9 +1146,8 @@ struct APIv2Client: Sendable {
 
     func startDeviceLogin(_ input: DeviceLoginStartRequest, expectedAccount: RefreshAccountIdentity) async throws -> DeviceLoginStartResponse {
         try await gate()
-        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
         let response = try await mapErrors {
-            try await http.requestData(method: "POST", path: "/api/v2/auth/device/start", body: encoder.encode(input), expectedAccount: expectedAccount)
+            try await http.requestData(method: "POST", path: "/api/v2/auth/device/start", body: Self.snakeCaseEncoder.encode(input), expectedAccount: expectedAccount)
         }
         guard await tokenStore.refreshAccountIdentity() == expectedAccount else { throw HTTPError.requestIdentityChanged }
         guard response.statusCode == 201 else { throw APIv2Error.incompleteAuthResponse }
@@ -1292,20 +1245,11 @@ struct APIv2Client: Sendable {
 
     func watchDetail(id: String, libraryId: String? = nil, artwork: [String: String], auth: CapturedOrdinaryRequestAuth) async throws -> WatchDetail {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/watch/\(try catalogPathSegment(id))"
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: catalogReadScope(libraryId: libraryId, artwork: artwork),
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: path,
+            query: catalogReadScope(libraryId: libraryId, artwork: artwork),
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         return try WatchDetail(v2: HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2CatalogRead.WatchDetail.self, from: raw.data))
     }
@@ -1314,20 +1258,10 @@ struct APIv2Client: Sendable {
     /// `trickplay_available` is true.
     func watchTrickplay(id: String, fileId: Int, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogRead.WatchTrickplay {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/watch/\(try catalogPathSegment(id))/trickplay"
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: ["file_id": String(fileId)],
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: path, query: ["file_id": String(fileId)],
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2CatalogRead.WatchTrickplay.self, from: raw.data)
     }
@@ -1349,27 +1283,16 @@ struct APIv2Client: Sendable {
     #if os(iOS)
     func notificationSync(cursor: String?, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2NotificationSyncPage {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         var query = ["limit": String(APIv2NotificationSyncPage.defaultLimit)]
         if let cursor, !cursor.isEmpty { query["cursor"] = cursor }
-        let requestQuery = query
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: "/api/v2/notifications/sync", query: requestQuery,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest("GET", path: "/api/v2/notifications/sync", query: query,
+            identity: identity, auth: auth)
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         let page = try HTTPClient.makeJSONDecoder().decode(APIv2NotificationSyncPage.self, from: raw.data)
         guard !page.syncCursor.isEmpty, page.unreadCount >= 0,
               page.items.count <= APIv2NotificationSyncPage.defaultLimit,
-              page.items.allSatisfy({ !$0.id.isEmpty && $0.profileId == profile }),
+              page.items.allSatisfy({ !$0.id.isEmpty && $0.profileId == identity.profileId }),
               Set(page.items.map(\.id)).count == page.items.count,
               page.initialSnapshot == (cursor == nil),
               page.page.hasMore ? (page.page.nextCursor == page.syncCursor && page.syncCursor != cursor && !page.items.isEmpty) : page.page.nextCursor == nil else {
@@ -1482,9 +1405,6 @@ struct APIv2Client: Sendable {
         guard !deviceID.isEmpty, let url = URL(string: base + applePushRetirementPath) else {
             throw ApplePushRegistrationError.invalidInstallation
         }
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = .sortedKeys
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         AppleDeviceIdentity.current.applyHeaders(to: &request)
@@ -1493,7 +1413,7 @@ struct APIv2Client: Sendable {
         for (field, value) in headers {
             request.setValue(value, forHTTPHeaderField: field)
         }
-        request.httpBody = try encoder.encode(APIv2ApplePushRetirementBody(deviceId: deviceID))
+        request.httpBody = try Self.sortedSnakeCaseEncoder.encode(APIv2ApplePushRetirementBody(deviceId: deviceID))
         return request
     }
 
@@ -1516,9 +1436,7 @@ struct APIv2Client: Sendable {
 
     static func applePushResetBody(deviceID: String) throws -> Data {
         guard !deviceID.isEmpty else { throw ApplePushRegistrationError.invalidInstallation }
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return try encoder.encode(APIv2ApplePushResetBody(deviceId: deviceID))
+        return try Self.snakeCaseEncoder.encode(APIv2ApplePushResetBody(deviceId: deviceID))
     }
 
     static func applePushResetReceipt(from data: Data) throws -> APIv2ApplePushResetReceipt {
@@ -1528,10 +1446,7 @@ struct APIv2Client: Sendable {
     /// Sorted keys, so a replay sends the same bytes whichever server
     /// session sends it.
     static func applePushRegistrationBody(_ body: APIv2ApplePushRegistrationBody) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = .sortedKeys
-        return try encoder.encode(body)
+        return try Self.sortedSnakeCaseEncoder.encode(body)
     }
 
     static func applePushReceipt(from data: Data, generation: Int64,
@@ -1585,6 +1500,16 @@ struct APIv2Client: Sendable {
         await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil
     }
 
+    /// Whether a request of `owner` failed with `error` because another login
+    /// or profile took over. The server in use then can also have refused it
+    /// first, on its own account: one that needs an update refuses everything.
+    func wasReplaced(_ owner: CapturedOrdinaryRequestAuth, after error: Error) async -> Bool {
+        switch error {
+        case HTTPError.requestIdentityChanged, HTTPError.authorityChanged, is APIv2OwnerChangedBeforeDispatch: true
+        default: await !isCurrentOwner(owner)
+        }
+    }
+
     /// Sends one request with a caller-built body under `auth` and returns the
     /// undecoded 2xx response; the caller asserts the exact status. A non-2xx
     /// answer throws `APIv2Error`. Never retried here.
@@ -1595,7 +1520,8 @@ struct APIv2Client: Sendable {
     /// dispatch gate and owner checks), and `HTTPError.requestIdentityChanged`
     /// or `.authorityChanged` when the request was sent and its outcome
     /// discarded.
-    func ownedRequest(method: String, path: String, body: Data? = nil, contentType: String = "application/json",
+    func ownedRequest(method: String, path: String, query: [String: String] = [:], body: Data? = nil,
+                      contentType: String = "application/json",
                       timeout: HTTPTimeout = .standard,
                       auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRawResponse {
         try await gate()
@@ -1605,7 +1531,7 @@ struct APIv2Client: Sendable {
             let identity = auth.profileId.map { Self.requestIdentity(auth, profile: $0) }
             return try await tokenStore.withOwnerFence(auth) {
                 try await mapErrors {
-                    try await http.requestData(method: method, path: path, body: body, contentType: contentType,
+                    try await http.requestData(method: method, path: path, query: query, body: body, contentType: contentType,
                         headers: auth.profileId == nil ? ["X-Profile-Id": ""] : [:], timeout: timeout,
                         requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth,
                         dispatchRecord: dispatch)
@@ -1620,7 +1546,57 @@ struct APIv2Client: Sendable {
         }
     }
 
+    /// Validate a captured profile before constructing paths and request bodies.
+    func checkedProfileIdentity(_ auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRequestIdentity {
+        guard let profile = auth.profileId, !profile.isEmpty, await isCurrentOwner(auth) else {
+            throw HTTPError.requestIdentityChanged
+        }
+        try Task.checkCancellation()
+        return Self.requestIdentity(auth, profile: profile)
+    }
+
+    /// Send under the captured owner, checking cancellation again before decoding.
+    /// Each endpoint still decides which status codes and payloads it accepts.
+    func sendProfileRequest(
+        _ method: String, path: String, query: [String: String] = [:],
+        body: Data? = nil, headers: [String: String] = [:],
+        identity: HTTPRequestIdentity, auth: CapturedOrdinaryRequestAuth
+    ) async throws -> HTTPRawResponse {
+        let raw = try await tokenStore.withOwnerFence(auth) {
+            try await mapErrors {
+                try await http.requestData(method: method, path: path, query: query, body: body, headers: headers,
+                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
+            }
+        }
+        try Task.checkCancellation()
+        return raw
+    }
+
+    /// A GET for the acting profile in `auth`, refused once that owner is no
+    /// longer current. Anything but 200 throws `httpStatus`.
+    func profileCatalogRead(path: String, query: [String: String],
+                            auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRawResponse {
+        try await gate()
+        let identity = try await checkedProfileIdentity(auth)
+        let raw = try await sendProfileRequest("GET", path: path, query: query,
+            identity: identity, auth: auth)
+        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
+        return raw
+    }
+
     // MARK: Internals
+
+    static var snakeCaseEncoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return encoder
+    }
+
+    static var sortedSnakeCaseEncoder: JSONEncoder {
+        let encoder = snakeCaseEncoder
+        encoder.outputFormatting = .sortedKeys
+        return encoder
+    }
 
     /// Refuses relative-URL (active-session) operations while the active
     /// server is known to be v1-only. Explicit-URL candidate probes skip this.
@@ -1655,6 +1631,9 @@ struct APIv2Client: Sendable {
         } catch HTTPError.http(let statusCode, let body) {
             if let body, let data = body.data(using: .utf8),
                let problem = try? HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: data) {
+                if problem.identifier == APIv2Probe.jellyfinCompatEndpointProblem {
+                    throw APIv2Error.jellyfinCompatEndpoint
+                }
                 throw APIv2Error.problem(problem)
             }
             // Every path here is `/api/v2`, so Go's plain 404 can only come
@@ -1665,4 +1644,12 @@ struct APIv2Client: Sendable {
             throw APIv2Error.httpStatus(statusCode)
         }
     }
+}
+
+/// `GET /api/v2/capabilities/unavailable-episodes`.
+private struct APIv2UnavailableEpisodesCapability: Decodable {
+    let state: String
+    let allowed: Bool?
+    /// Servers that predate the unavailable-seasons list leave it out.
+    let unavailableSeasons: Bool?
 }

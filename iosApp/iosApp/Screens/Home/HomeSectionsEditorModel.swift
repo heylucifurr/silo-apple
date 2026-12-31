@@ -2,6 +2,56 @@ import Foundation
 import Observation
 import SwiftUI
 
+// MARK: - Shared row previews
+
+extension APIv2ProfileSectionSetting {
+    @MainActor
+    func previewTitle(resolved: ResolvedSection?, locale: Locale) -> String {
+        let title = resolved?.displayTitle(in: locale).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let title, !title.isEmpty { return title }
+        return displayTitle
+    }
+}
+
+extension ResolvedSection {
+    struct PreviewArtwork {
+        let url: String
+        let thumbhash: String?
+        let hidesSpoiler: Bool
+    }
+
+    @MainActor
+    func previewArtworks(limit: Int) -> [PreviewArtwork] {
+        if holdsCollections {
+            return collections.prefix(limit).compactMap { collection in
+                guard let url = collection.posterUrl, !url.isEmpty else { return nil }
+                return PreviewArtwork(url: url, thumbhash: collection.posterThumbhash, hidesSpoiler: false)
+            }
+        }
+        let spoilers = EpisodeSpoilerPreferences.shared.settings
+        return items.prefix(limit).compactMap { item in
+            let usePoster = item.posterUrl?.isEmpty == false
+            guard let url = usePoster ? item.posterUrl : item.backdropUrl, !url.isEmpty else { return nil }
+            let isStill = usePoster ? item.posterIsEpisodeStill : item.backdropIsEpisodeStill
+            let hides = item.isEpisodeItem && spoilers.hidesImage(
+                for: EpisodeWatchState(sectionItem: item), isEpisodeStill: isStill
+            )
+            let thumbhash = usePoster ? item.posterThumbhash : item.backdropThumbhash
+            return PreviewArtwork(url: url, thumbhash: hides ? nil : thumbhash, hidesSpoiler: hides)
+        }
+    }
+
+    @MainActor
+    func previewItemCountText(locale: Locale) -> String? {
+        let count = holdsCollections ? collections.count : (totalCount ?? items.count)
+        guard count > 0 else { return nil }
+        return AppLanguage.string(
+            .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
+            locale: locale
+        )
+    }
+}
+
 /// Drives in-place Home and Library section arrangement (iOS Zoom-Out Shelf
 /// Mode, tvOS Skyline Grab & Slide, and Settings → Home Sections). Edits the
 /// acting profile's layout on the server so order, visibility, and added rows
@@ -20,7 +70,6 @@ final class HomeSectionsEditorModel {
     struct ServerCollectionOption: Identifiable, Hashable, Sendable {
         let collectionId: String
         let title: String
-        let libraryId: Int
         let libraryName: String
         let itemCount: Int
         let posterUrl: String?
@@ -93,7 +142,6 @@ final class HomeSectionsEditorModel {
     @ObservationIgnored private var pickerCatalogCacheToken: UInt64 = 0
 
     @ObservationIgnored private let api: WeFlixAPI
-    @ObservationIgnored private let newID: () -> String
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     @ObservationIgnored private var auth: CapturedOrdinaryRequestAuth?
     @ObservationIgnored private var saved: [APIv2SectionOverride] = []
@@ -101,7 +149,6 @@ final class HomeSectionsEditorModel {
     @ObservationIgnored private var saveChain: Task<Void, Never>?
     @ObservationIgnored private var quickActionChain: Task<Void, Never>?
     @ObservationIgnored private var quickActionGeneration = 0
-    @ObservationIgnored var onLoadWaitingForQuickActions: (@MainActor () -> Void)?
     @ObservationIgnored private var pendingSaveCount = 0
     @ObservationIgnored private var saveFailureCount = 0
     @ObservationIgnored private var acknowledgedFailureCount = 0
@@ -120,12 +167,10 @@ final class HomeSectionsEditorModel {
     init(
         scope: ProfileSectionsScope = .home,
         api: WeFlixAPI = .shared,
-        newID: @escaping () -> String = { UUID().uuidString.lowercased() },
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = SeekIntervalPreferences.activeRequestIdentity
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
         self.scope = scope
         self.api = api
-        self.newID = newID
         self.requestIdentity = requestIdentity
     }
 
@@ -173,9 +218,6 @@ final class HomeSectionsEditorModel {
         var quickGen: Int
         repeat {
             quickGen = quickActionGeneration
-            if quickActionChain != nil {
-                onLoadWaitingForQuickActions?()
-            }
             await quickActionChain?.value
         } while quickGen != quickActionGeneration && !Task.isCancelled
         guard !Task.isCancelled else { return false }
@@ -367,7 +409,6 @@ final class HomeSectionsEditorModel {
                     librariesForCollections = libraries
                 }
                 var collected: [ServerCollectionOption] = []
-                var libraryErrors = 0
                 var firstLibraryError: Error?
                 await withTaskGroup(of: Result<[ServerCollectionOption], Error>.self) { group in
                     for library in librariesForCollections {
@@ -381,7 +422,6 @@ final class HomeSectionsEditorModel {
                                     ServerCollectionOption(
                                         collectionId: col.id,
                                         title: col.name,
-                                        libraryId: library.id,
                                         libraryName: library.name,
                                         itemCount: col.itemCount ?? 0,
                                         posterUrl: col.posterUrl,
@@ -400,10 +440,7 @@ final class HomeSectionsEditorModel {
                         case .success(let options):
                             collected.append(contentsOf: options)
                         case .failure(let error):
-                            libraryErrors += 1
-                            if firstLibraryError == nil {
-                                firstLibraryError = error
-                            }
+                            firstLibraryError = firstLibraryError ?? error
                         }
                     }
                 }
@@ -418,8 +455,8 @@ final class HomeSectionsEditorModel {
                         return seen.insert(option.id).inserted
                     }
                     .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-                if libraryErrors > 0 {
-                    nextServerError = ErrorState(firstLibraryError ?? URLError(.cannotLoadFromNetwork)).message
+                if let firstLibraryError {
+                    nextServerError = ErrorState(firstLibraryError).message
                     allSucceeded = false
                 } else {
                     nextServerError = nil
@@ -509,12 +546,6 @@ final class HomeSectionsEditorModel {
         ) != nil
     }
 
-    func canMoveVisible(id: String, by offset: Int) -> Bool {
-        let visible = visibleRows
-        guard let index = visible.firstIndex(where: { $0.id == id }) else { return false }
-        return visible.indices.contains(index + offset)
-    }
-
     // MARK: - Mutations
 
     /// Reorders only the visible slots inside `list`, keeping every hidden row
@@ -539,6 +570,14 @@ final class HomeSectionsEditorModel {
     @discardableResult
     func moveVisible(fromOffsets source: IndexSet, toOffset destination: Int) -> Task<Void, Never> {
         let visible = visibleRows
+        guard !source.isEmpty, source.allSatisfy(visible.indices.contains),
+              (0...visible.count).contains(destination) else { return Task {} }
+        if source.count == 1, let from = source.first {
+            // A native drag moves one row. Queue the row and its target so
+            // replay can't restore the order of a preceding rejected move.
+            let target = destination > from ? destination - 1 : destination
+            return moveVisible(id: visible[from].id, by: target - from)
+        }
         let orderedIds = {
             var reordered = visible
             reordered.move(fromOffsets: source, toOffset: destination)
@@ -556,7 +595,7 @@ final class HomeSectionsEditorModel {
     @discardableResult
     func moveVisible(id: String, by offset: Int) -> Task<Void, Never> {
         let visible = visibleRows
-        guard let index = visible.firstIndex(where: { $0.id == id }),
+        guard offset != 0, let index = visible.firstIndex(where: { $0.id == id }),
               visible.indices.contains(index + offset) else { return Task {} }
         let targetId = visible[index + offset].id
         let movingDown = offset > 0
@@ -815,7 +854,7 @@ final class HomeSectionsEditorModel {
         let preferredId: String? = (!featured && itemLimit == 20)
             ? committedRows.first(where: { $0.hidden && matchesRequestedRecipe($0) })?.id
             : nil
-        let id = newID()
+        let id = UUID().uuidString.lowercased()
         return applyEdit { rows in
             if let preferredId,
                let existingIdx = rows.firstIndex(where: { $0.id == preferredId }),
@@ -876,7 +915,7 @@ final class HomeSectionsEditorModel {
             }
             return existing.id
         }()
-        let id = newID()
+        let id = UUID().uuidString.lowercased()
         return applyEdit { rows in
             if let preferredId,
                let existingIdx = rows.firstIndex(where: { $0.id == preferredId }),
@@ -922,7 +961,7 @@ final class HomeSectionsEditorModel {
         let effectiveTitle = trimmed.isEmpty
             ? AppLanguage.string(.collectionsTitle)
             : trimmed
-        let id = newID()
+        let id = UUID().uuidString.lowercased()
         return applyEdit { rows in
             guard !rows.contains(where: { $0.id == id }) else { return nil }
             let newRow = APIv2ProfileSectionSetting(
@@ -997,6 +1036,9 @@ final class HomeSectionsEditorModel {
             }
             let failed = self.saveFailureCount > startFailureCount
             let message = failed ? self.saveError : nil
+            // Home shows this failure in an alert, so the editor must not
+            // show it again the next time it opens.
+            if failed { self.acknowledgedFailureCount = self.saveFailureCount }
             return QuickActionResult(succeeded: !failed, errorMessage: message)
         }
         quickActionChain = Task { _ = await task.value }
@@ -1007,9 +1049,15 @@ final class HomeSectionsEditorModel {
     /// Returns `false` if any unacknowledged save failed (either right before
     /// Done or during the waited batch, even if a later save succeeded) so the
     /// editor stays open once to show the failure; a subsequent Done tap with no
-    /// new failure acknowledges it and closes cleanly. Pass `acknowledgeFailureIf`
-    /// to skip acknowledging when the caller will not display this editor's error.
-    func waitForPendingSaves(acknowledgeFailureIf shouldAcknowledge: (() -> Bool)? = nil) async -> Bool {
+    /// new failure acknowledges it and closes cleanly. Pass `acknowledgesFailure:
+    /// false` for an editor that isn't on screen, so its error is still there
+    /// when it is shown.
+    func waitForPendingSaves(acknowledgesFailure: Bool = true) async -> Bool {
+        // Home reports the failures of its own quick actions.
+        await quickActionChain?.value
+        // Edits made before a failed reload are still unsent. Loading the
+        // layout again saves them.
+        if phase != .loaded, !pendingEdits.isEmpty { await load() }
         let failureCountAtTap = saveFailureCount
         var generation: Int
         repeat {
@@ -1017,9 +1065,7 @@ final class HomeSectionsEditorModel {
             await saveChain?.value
         } while generation != editGeneration || pendingSaveCount > 0
         if saveFailureCount > acknowledgedFailureCount || saveFailureCount > failureCountAtTap {
-            if shouldAcknowledge?() ?? true {
-                acknowledgedFailureCount = saveFailureCount
-            }
+            if acknowledgesFailure { acknowledgedFailureCount = saveFailureCount }
             return false
         }
         return true
@@ -1223,8 +1269,7 @@ final class HomeSectionsEditorModel {
         let overrides = ProfileHomeLayout.overrides(
             rows: sent,
             baseline: confirmedRows,
-            saved: saved,
-            newID: newID
+            saved: saved
         )
         isSaving = true
         defer { isSaving = false }
@@ -1315,17 +1360,10 @@ final class HomeSectionsEditorModel {
         guard collectionMembershipBatchDepth == 0, !deferredCollectionMembershipRefresh.isEmpty else { return }
         let pending = deferredCollectionMembershipRefresh
         deferredCollectionMembershipRefresh.removeAll()
-        let currentIdentity = SeekIntervalPreferences.activeRequestIdentity()
+        let currentIdentity = HTTPRequestIdentity.activeProfile()
         for (collectionId, entry) in pending {
             guard entry.identity == currentIdentity else { continue }
-            NotificationCenter.default.post(
-                name: .homeSectionsShouldRefresh,
-                object: nil,
-                userInfo: [RefreshNotificationKey.collectionId: collectionId]
-            )
-            if entry.postCollectionItemsChange {
-                NotificationCenter.default.post(name: .collectionItemsDidChange, object: collectionId)
-            }
+            postCollectionRefresh(collectionId, itemsChanged: entry.postCollectionItemsChange)
         }
     }
 
@@ -1338,7 +1376,7 @@ final class HomeSectionsEditorModel {
         ResponseCache.shared.remove(CacheKey.homeSections)
         ResponseCache.shared.removeAll(withPrefix: "library:")
         if collectionMembershipBatchDepth > 0 {
-            let currentIdentity = SeekIntervalPreferences.activeRequestIdentity()
+            let currentIdentity = HTTPRequestIdentity.activeProfile()
             if var existing = deferredCollectionMembershipRefresh[collectionId],
                existing.identity == currentIdentity {
                 existing.postCollectionItemsChange = existing.postCollectionItemsChange || postCollectionItemsChange
@@ -1351,12 +1389,16 @@ final class HomeSectionsEditorModel {
             }
             return
         }
+        postCollectionRefresh(collectionId, itemsChanged: postCollectionItemsChange)
+    }
+
+    private static func postCollectionRefresh(_ collectionId: String, itemsChanged: Bool) {
         NotificationCenter.default.post(
             name: .homeSectionsShouldRefresh,
             object: nil,
             userInfo: [RefreshNotificationKey.collectionId: collectionId]
         )
-        if postCollectionItemsChange {
+        if itemsChanged {
             NotificationCenter.default.post(name: .collectionItemsDidChange, object: collectionId)
         }
     }
@@ -1382,19 +1424,11 @@ final class HomePreferencesModel {
             }
         }
 
-        var title: String {
-            AppLanguage.string(titleResource)
-        }
-
         var subtitleResource: LocalizedStringResource {
             switch self {
             case .combined: .homeCustomizeNextUpCombinedSubtitle
             case .separate: .homeCustomizeNextUpSeparateSubtitle
             }
-        }
-
-        var subtitle: String {
-            AppLanguage.string(subtitleResource)
         }
     }
 
@@ -1413,15 +1447,6 @@ final class HomePreferencesModel {
     private struct KeyScope: Hashable {
         let identity: HTTPRequestIdentity
         let key: SettingKey
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(identity.serverId)
-            hasher.combine(identity.serverURL)
-            hasher.combine(identity.profileId)
-            hasher.combine(identity.clientFamily)
-            hasher.combine(identity.localAccountId)
-            hasher.combine(key)
-        }
     }
 
     private(set) var isAuthorized = false
@@ -1460,9 +1485,9 @@ final class HomePreferencesModel {
     ]
 
     init(
-        transport: ProfileScopedSettingTransport = WeFlixProfileScopedSettingTransport(),
+        transport: ProfileScopedSettingTransport = WeFlixSettingTransport(),
         writer: ProfileSettingsWriter = ProfileSettingsWriter(),
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = SeekIntervalPreferences.activeRequestIdentity
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
         self.transport = transport
         self.writer = writer
@@ -1533,6 +1558,27 @@ final class HomePreferencesModel {
             let scope = KeyScope(identity: identity, key: key)
             return (key, settledWrites[scope, default: 0])
         })
+        // Discard all unavailable keys while surfacing only the first failed
+        // write. Preserve an earlier error when this is a recovery read.
+        func discardUnavailableWrites(
+            keeping supported: Set<SettingKey> = [],
+            failure: (SettingKey) -> SettingsAPIError
+        ) {
+            var firstDropped: SettingKey?
+            for key in Self.preferenceKeys where !supported.contains(key) {
+                let scope = KeyScope(identity: identity, key: key)
+                if deferredWrites.removeValue(forKey: scope) != nil, firstDropped == nil {
+                    firstDropped = key
+                }
+                reconcilingKeys.remove(scope)
+            }
+            guard let firstDropped else { return }
+            writeFailureCount += 1
+            if errorMessage == nil {
+                errorMessage = preservingError ?? ErrorState(failure(firstDropped)).message
+            }
+        }
+
         let capabilitiesResult = await transport.contractCapabilities(requestIdentity: identity)
         guard !Task.isCancelled, loadSequence == sequence, requestIdentity() == identity else { return }
 
@@ -1542,37 +1588,9 @@ final class HomePreferencesModel {
             loadedIdentity = nil
             switch capabilitiesResult {
             case .unavailable:
-                var droppedKey: SettingKey?
-                for key in Self.preferenceKeys {
-                    let scope = KeyScope(identity: identity, key: key)
-                    if deferredWrites.removeValue(forKey: scope) != nil, droppedKey == nil {
-                        droppedKey = key
-                    }
-                    reconcilingKeys.remove(scope)
-                }
-                if let droppedKey {
-                    writeFailureCount += 1
-                    if errorMessage == nil {
-                        errorMessage = preservingError
-                            ?? ErrorState(SettingsAPIError.scopeNotAllowed(key: droppedKey.rawValue, scope: .profile)).message
-                    }
-                }
+                discardUnavailableWrites { .scopeNotAllowed(key: $0.rawValue, scope: .profile) }
             case .serverUpgradeRequired:
-                var droppedDeferred = false
-                for key in Self.preferenceKeys {
-                    let scope = KeyScope(identity: identity, key: key)
-                    if deferredWrites.removeValue(forKey: scope) != nil {
-                        droppedDeferred = true
-                    }
-                    reconcilingKeys.remove(scope)
-                }
-                if droppedDeferred {
-                    writeFailureCount += 1
-                    if errorMessage == nil {
-                        errorMessage = preservingError
-                            ?? ErrorState(SettingsAPIError.serverUpgradeRequired).message
-                    }
-                }
+                discardUnavailableWrites { _ in .serverUpgradeRequired }
             case .failed(let err):
                 if writeFailureCount == startWriteFailureCount {
                     errorMessage = preservingError ?? ErrorState(err).message
@@ -1592,21 +1610,7 @@ final class HomePreferencesModel {
             isAuthorized = false
             supportedKeys = []
             loadedIdentity = nil
-            var droppedKey: SettingKey?
-            for key in Self.preferenceKeys {
-                let scope = KeyScope(identity: identity, key: key)
-                if deferredWrites.removeValue(forKey: scope) != nil, droppedKey == nil {
-                    droppedKey = key
-                }
-                reconcilingKeys.remove(scope)
-            }
-            if let droppedKey {
-                writeFailureCount += 1
-                if errorMessage == nil {
-                    errorMessage = preservingError
-                        ?? ErrorState(SettingsAPIError.unknownSetting(key: droppedKey.rawValue)).message
-                }
-            }
+            discardUnavailableWrites { .unknownSetting(key: $0.rawValue) }
             return
         }
 
@@ -1689,21 +1693,7 @@ final class HomePreferencesModel {
                 }
             }
 
-            var droppedKey: SettingKey?
-            for key in Self.preferenceKeys where !resolvedKeys.contains(key) {
-                let scope = KeyScope(identity: identity, key: key)
-                if deferredWrites.removeValue(forKey: scope) != nil, droppedKey == nil {
-                    droppedKey = key
-                }
-                reconcilingKeys.remove(scope)
-            }
-            if let droppedKey {
-                writeFailureCount += 1
-                if errorMessage == nil {
-                    errorMessage = preservingError
-                        ?? ErrorState(SettingsAPIError.unknownSetting(key: droppedKey.rawValue)).message
-                }
-            }
+            discardUnavailableWrites(keeping: resolvedKeys) { .unknownSetting(key: $0.rawValue) }
 
             loadedIdentity = identity
             supportedKeys = resolvedKeys

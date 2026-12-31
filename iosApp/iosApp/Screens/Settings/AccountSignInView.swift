@@ -57,8 +57,8 @@ struct AccountSignInView: View {
                 }
             }
         }
-        .weFlixGroupedListStyle()
-        .navigationTitle(Text(.settingsSignInTitle))
+        .settingsListChrome()
+        .settingsPage(title: .settingsSignInTitle)
         .weFlixNavigationTitleDisplayMode(.inline)
         .overlay {
             if model.isLoading && !model.hasLoaded { ProgressView() }

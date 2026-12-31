@@ -10,10 +10,6 @@ struct TVDetailRating {
     /// The title is watched (for a series, the whole series): an unrated,
     /// unfocused button gets the accent nudge ring.
     let isWatched: Bool
-    /// False on the card's provisional copy of the page. The button is
-    /// already in place, so the row does not reflow when the page loads, but
-    /// it takes no input until it can save.
-    let isAvailable: Bool
     /// Nil removes the rating.
     let onChange: (Int?) -> Void
 }
@@ -94,7 +90,6 @@ struct TVRatingActionButton: View {
             holdFired = false
             return
         }
-        guard rating.isAvailable else { return }
         onSelect()
     }
 
@@ -103,7 +98,7 @@ struct TVRatingActionButton: View {
         holdTask = nil
         guard pressed else { return }
         holdFired = false
-        guard Self.supportsHold, rating.isAvailable, !editor.isEditing, score.isRated else { return }
+        guard Self.supportsHold, !editor.isEditing, score.isRated else { return }
         holdTask = Task { @MainActor in
             try? await Task.sleep(for: Self.holdDuration)
             guard !Task.isCancelled, isPressed else { return }
@@ -154,7 +149,7 @@ private struct TVRatingPillSurface: View {
     @State private var isExpanded = false
 
     private static let height: CGFloat = 76
-    private static let ink = Color(hex: "#0B0D12")
+    private static let ink = Color.weFlixDarkInk
 
     private var isEditing: Bool { draft != nil }
     /// Focused or editing: the white surface with dark content.
@@ -193,7 +188,7 @@ private struct TVRatingPillSurface: View {
         .overlay {
             Capsule()
                 .inset(by: -2)
-                .strokeBorder(Color.siloRatingStar, lineWidth: 2)
+                .strokeBorder(Color.weFlixRatingStar, lineWidth: 2)
                 .opacity(showsNudge ? 1 : 0)
         }
         .scaleEffect(isPressed && !isEditing ? 0.95 : 1)
@@ -243,8 +238,8 @@ private struct TVRatingPillSurface: View {
             stroke = Self.ink
             fill = score.isRated ? Self.ink : .clear
         } else {
-            stroke = score.isRated || isWatched ? .siloRatingStar : .white
-            fill = score.isRated ? .siloRatingStar : .clear
+            stroke = score.isRated || isWatched ? .weFlixRatingStar : .white
+            fill = score.isRated ? .weFlixRatingStar : .clear
         }
         let style = StrokeStyle(lineWidth: size * 2 / 24, lineJoin: .round)
         return ZStack {
@@ -310,7 +305,6 @@ struct TVRatingHintLine: View {
     let hint: TVRatingEditor.Hint?
 
     @Environment(\.locale) private var locale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let slotHeight: CGFloat = 34
 

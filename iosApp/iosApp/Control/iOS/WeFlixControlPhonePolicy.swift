@@ -101,6 +101,7 @@ enum WeFlixControlRokuLaunch {
         if let ffmpegIndex = subtitle, ffmpegIndex >= 0 {
             subtitle = version.flatMap {
                 ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(ffmpegStreamIndex: ffmpegIndex, in: $0)
+                    ?? ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(externalSelectionIndex: ffmpegIndex, in: $0)
             }
         }
         return WeFlixControlPlaybackRequest(
@@ -126,6 +127,124 @@ struct WeFlixControlArtworkSlot: Equatable, Sendable {
     func hidesSpoiler(with settings: EpisodeSpoilerSettings) -> Bool {
         guard isEpisode, let watchState else { return false }
         return settings.hidesImage(for: watchState, isEpisodeStill: isEpisodeStill)
+    }
+
+    /// Portrait art for an episode: the series poster, never its 16:9 still.
+    var isEpisodePoster: Bool { isEpisode && isEpisodeStill == false }
+}
+
+/// Resolved foreground/background artwork and natural display aspect ratio for
+/// the full-screen TV remote, combining any in-flight `WeFlixControlPendingLaunch`
+/// with the asynchronously resolved `WeFlixControlArtworkResolver` slots.
+/// Episodes show the series poster over the blurred series backdrop, and fall
+/// back to the backdrop, then the still. Other items keep their own poster and
+/// fall back to the backdrop.
+struct WeFlixControlRemoteArtworkSelection: Equatable, Sendable {
+    let background: WeFlixControlArtworkSlot?
+    let foreground: WeFlixControlArtworkSlot?
+    let foregroundAspectRatio: Double
+
+    private enum Source {
+        case pending
+        case artwork
+    }
+
+    static func resolve(
+        pending: WeFlixControlPendingLaunch?,
+        resolvedPoster: WeFlixControlArtworkSlot?,
+        resolvedBackdrop: WeFlixControlArtworkSlot?,
+        resolvedTilePoster: WeFlixControlArtworkSlot?,
+        resolvedAspectRatio: Double,
+        resolvedMatchesContent: Bool
+    ) -> WeFlixControlRemoteArtworkSelection {
+        let artworkPoster = resolvedMatchesContent ? resolvedPoster : nil
+        let artworkBackdrop = resolvedMatchesContent ? resolvedBackdrop : nil
+
+        let poster: (slot: WeFlixControlArtworkSlot, source: Source)? =
+            if let pendingPoster = pending?.posterSlot {
+                (pendingPoster, .pending)
+            } else if let artworkPoster {
+                (artworkPoster, .artwork)
+            } else {
+                nil
+            }
+
+        let backdrop: (slot: WeFlixControlArtworkSlot, source: Source)? =
+            if let pendingBackdrop = pending?.backdropSlot {
+                if pendingBackdrop.isEpisode,
+                   pendingBackdrop.isEpisodeStill != false,
+                   let artworkBackdrop,
+                   artworkBackdrop.isEpisodeStill == false {
+                    (artworkBackdrop, .artwork)
+                } else {
+                    (pendingBackdrop, .pending)
+                }
+            } else if let artworkBackdrop {
+                (artworkBackdrop, .artwork)
+            } else {
+                nil
+            }
+
+        let background = backdrop?.slot ?? poster?.slot
+        let episodePoster = [pending?.tilePosterSlot, resolvedMatchesContent ? resolvedTilePoster : nil]
+            .compactMap { $0 }
+            .first(where: \.isEpisodePoster)
+        if let episodePoster {
+            return WeFlixControlRemoteArtworkSelection(
+                background: background ?? episodePoster,
+                foreground: episodePoster,
+                foregroundAspectRatio: 2.0 / 3.0
+            )
+        }
+
+        let selectedForeground: (slot: WeFlixControlArtworkSlot, source: Source, isBackdrop: Bool)?
+        if backdrop?.slot.isEpisode == true || poster?.slot.isEpisode == true {
+            if let backdrop {
+                selectedForeground = (backdrop.slot, backdrop.source, true)
+            } else if let poster {
+                selectedForeground = (poster.slot, poster.source, false)
+            } else {
+                selectedForeground = nil
+            }
+        } else if let poster {
+            selectedForeground = (poster.slot, poster.source, false)
+        } else if let backdrop {
+            selectedForeground = (backdrop.slot, backdrop.source, true)
+        } else {
+            selectedForeground = nil
+        }
+
+        let aspectRatio: Double
+        if let selectedForeground {
+            switch selectedForeground.source {
+            case .pending:
+                if let pendingRatio = pending?.posterAspectRatio {
+                    aspectRatio = pendingRatio
+                } else if selectedForeground.isBackdrop || selectedForeground.slot.isEpisode {
+                    aspectRatio = 16.0 / 9.0
+                } else {
+                    aspectRatio = 2.0 / 3.0
+                }
+            case .artwork:
+                aspectRatio = resolvedAspectRatio
+            }
+        } else if let pending {
+            if let pendingRatio = pending.posterAspectRatio {
+                aspectRatio = pendingRatio
+            } else if resolvedMatchesContent {
+                aspectRatio = resolvedAspectRatio
+            } else {
+                aspectRatio = 2.0 / 3.0
+            }
+        } else {
+            aspectRatio = resolvedMatchesContent ? resolvedAspectRatio : (2.0 / 3.0)
+        }
+
+        return WeFlixControlRemoteArtworkSelection(
+            background: background,
+            foreground: selectedForeground?.slot,
+            foregroundAspectRatio: aspectRatio
+        )
     }
 }
 
@@ -157,6 +276,7 @@ struct WeFlixControlPendingLaunch: Equatable, Sendable {
     /// The `contentId` on screen before this launch started, used to ignore
     /// stale ticks from the outgoing title while the switch is in flight.
     let replacingContentId: String?
+    var replacingSessionId: String?
     var phase: Phase
     /// True once the TV has emitted a loading state for the incoming title,
     /// distinguishing a same-title reload from stale pre-launch ticks.
@@ -200,10 +320,15 @@ struct WeFlixControlPendingLaunch: Equatable, Sendable {
         let tilePosterSlot: WeFlixControlArtworkSlot?
         let posterAspectRatio: Double
 
-        static func aspectRatio(for detail: ItemDetail) -> Double {
-            let hasPoster = detail.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            let hasBackdrop = detail.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            if WeFlixMediaType.isEpisode(detail.type) {
+        static func aspectRatio(for detail: ItemDetail, seriesBackdropURL: String? = nil) -> Double {
+            func nonEmpty(_ text: String?) -> Bool {
+                text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            }
+            let isEpisode = WeFlixMediaType.isEpisode(detail.type)
+            let hasPoster = nonEmpty(detail.posterUrl)
+            let hasBackdrop = nonEmpty(detail.backdropUrl)
+                || (isEpisode && (nonEmpty(detail.seriesBackdropUrl) || nonEmpty(seriesBackdropURL)))
+            if isEpisode {
                 return (hasPoster || hasBackdrop) ? 16.0 / 9.0 : 2.0 / 3.0
             }
             if hasPoster {
@@ -215,7 +340,11 @@ struct WeFlixControlPendingLaunch: Equatable, Sendable {
             return 2.0 / 3.0
         }
 
-        static func from(_ detail: ItemDetail, seriesPosterURL: String? = nil) -> MetadataSeed {
+        static func from(
+            _ detail: ItemDetail,
+            seriesPosterURL: String? = nil,
+            seriesBackdropURL: String? = nil
+        ) -> MetadataSeed {
             func clean(_ text: String?) -> String? {
                 guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !trimmed.isEmpty else { return nil }
@@ -252,13 +381,44 @@ struct WeFlixControlPendingLaunch: Equatable, Sendable {
                     isEpisodeStill: isEpisode ? detail.posterIsEpisodeStill : false
                 )
             }
-            let backdropSlot = clean(detail.backdropUrl).map {
-                WeFlixControlArtworkSlot(
-                    url: $0,
-                    isEpisode: isEpisode,
-                    watchState: watchState,
-                    isEpisodeStill: isEpisode ? detail.backdropIsEpisodeStill : false
-                )
+            let backdropSlot: WeFlixControlArtworkSlot?
+            if isEpisode {
+                // Prefer non-still season/series backdrop artwork (matching
+                // Continue Watching and Next Up) before falling back to a still
+                // or legacy backdrop.
+                if let url = clean(detail.backdropUrl), detail.backdropIsEpisodeStill == false {
+                    backdropSlot = WeFlixControlArtworkSlot(
+                        url: url,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                } else if let url = clean(detail.seriesBackdropUrl) ?? clean(seriesBackdropURL) {
+                    backdropSlot = WeFlixControlArtworkSlot(
+                        url: url,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                } else if let url = clean(detail.backdropUrl) {
+                    backdropSlot = WeFlixControlArtworkSlot(
+                        url: url,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: detail.backdropIsEpisodeStill
+                    )
+                } else {
+                    backdropSlot = nil
+                }
+            } else {
+                backdropSlot = clean(detail.backdropUrl).map {
+                    WeFlixControlArtworkSlot(
+                        url: $0,
+                        isEpisode: false,
+                        watchState: nil,
+                        isEpisodeStill: false
+                    )
+                }
             }
             let resolvedSeriesPoster = clean(seriesPosterURL) ?? clean(detail.seriesPosterUrl)
             let tilePosterSlot: WeFlixControlArtworkSlot?
@@ -279,7 +439,7 @@ struct WeFlixControlPendingLaunch: Equatable, Sendable {
                 posterSlot: posterSlot,
                 backdropSlot: backdropSlot,
                 tilePosterSlot: tilePosterSlot,
-                posterAspectRatio: aspectRatio(for: detail)
+                posterAspectRatio: aspectRatio(for: detail, seriesBackdropURL: seriesBackdropURL)
             )
         }
     }
@@ -325,6 +485,8 @@ enum WeFlixControlLaunchTransition {
                 updated.hasSeenTargetLoading = true
                 return updated
             }
+            if isSameItemReload, let outgoing = pending.replacingSessionId,
+               let incoming = state.sessionId, incoming != outgoing { return nil }
             if isSameItemReload && !updated.hasSeenTargetLoading {
                 // Ignore stale pre-launch ticks from the title being restarted
                 // until the TV acknowledges the reload with a loading frame.
@@ -389,6 +551,93 @@ struct WeFlixControlResumeTokens {
     mutating func store(_ token: String?, tvId: String, serverId: String, profileId: String) {
         guard let token, !token.isEmpty else { return }
         entries[tvId] = Entry(serverId: serverId, profileId: profileId, token: token)
+    }
+}
+
+extension WeFlixControlContextAction {
+    /// Nil for an action this build does not know.
+    var label: LocalizedStringResource? {
+        switch name {
+        case "skip_intro": .introSkipPillSkip
+        case "skip_recap": .markerSkipRecap
+        case "skip_credits": .markerSkipCredits
+        case "keep_watching": .upNextKeepWatching
+        case "play_next": .upNextPlayNow
+        default: nil
+        }
+    }
+}
+
+/// Receipt ids belong to one connection. A late refusal can undo only the
+/// matching request, and a consumed pill stays gone through queued TV ticks.
+struct WeFlixControlCommandTracker {
+    struct Pending {
+        let id: String
+        let name: WeFlixControlCommand.Name
+        let action: String?
+        let launchId: UUID?
+    }
+
+    private var pending: [Pending] = []
+    private var consumed = Set<String>()
+    private var offered: [WeFlixControlContextAction]?
+    private var revision: Int64?
+
+    mutating func accept(revision incoming: Int64?) -> Bool {
+        guard let incoming else { return true }
+        if let revision, incoming <= revision { return false }
+        revision = incoming
+        return true
+    }
+
+    mutating func consume(action: String) -> Bool {
+        consumed.insert(action).inserted
+    }
+
+    var availableActions: [WeFlixControlContextAction]? {
+        offered?.filter { !consumed.contains($0.id) }
+    }
+
+    /// Keeps one of each action this build knows. A TV offers two at a time,
+    /// and the remote draws a button for each.
+    mutating func reconcile(_ inbound: [WeFlixControlContextAction]?) -> [WeFlixControlContextAction]? {
+        let actions = inbound?.reduce(into: [WeFlixControlContextAction]()) { kept, action in
+            guard action.label != nil, !kept.contains(where: { $0.id == action.id || $0.name == action.name }) else { return }
+            kept.append(action)
+        }
+        offered = actions
+        consumed.formIntersection(actions?.map(\.id) ?? [])
+        pending.removeAll { item in
+            guard let action = item.action, item.launchId == nil else { return false }
+            return !consumed.contains(action)
+        }
+        return availableActions
+    }
+
+    mutating func resetPlayback() {
+        pending.removeAll()
+        consumed.removeAll()
+        offered = nil
+    }
+
+    mutating func tag(_ command: inout WeFlixControlCommand, session: String?, launchId: UUID? = nil) {
+        let id = UUID().uuidString
+        command.commandId = id
+        command.sessionId = session
+        let name = command.name
+        let action = name == .contextAction ? command.value : nil
+        pending.removeAll { prior in
+            if name == .play || name == .pause { return prior.name == .play || prior.name == .pause }
+            return prior.name == name && prior.action == action
+        }
+        pending.append(Pending(id: id, name: name, action: action, launchId: launchId))
+    }
+
+    mutating func take(_ id: String, accepted: Bool = true) -> Pending? {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return nil }
+        let command = pending.remove(at: index)
+        if !accepted, let action = command.action { consumed.remove(action) }
+        return command
     }
 }
 #endif

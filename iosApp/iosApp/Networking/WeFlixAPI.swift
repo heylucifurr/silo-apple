@@ -8,6 +8,9 @@ import Foundation
 actor WeFlixAPI {
     static let shared = WeFlixAPI()
 
+    // The setting stores each have a different transport, but share this facade.
+    var contractFlights: [SettingsContractRead] = []
+
     /// Non-private so playback can build media requests on the same transport.
     let http: HTTPClient
     private let tokenStore: TokenStore
@@ -24,13 +27,10 @@ actor WeFlixAPI {
     private let imageSizeCapability: ImageSizeCapability?
     /// Test seam for row sizes; production reads `SectionItemLimitSupport.shared`.
     private let sectionItemLimitSupport: SectionItemLimitSupport?
-    /// Per server (`RefreshAccountIdentity.serverId`), the title-page
-    /// features it advertised (`box_sets`, `item_collections`), so title
-    /// pages do not reread the search capabilities on every visit. Only a
-    /// yes is kept: a server upgraded while the app runs shows its rows on
-    /// the next title page.
+    /// Keep only the features each server advertised. A server upgraded
+    /// while the app runs can offer a new feature on the next title page.
     private var advertisedFeatures: [String: Set<KeyPath<CatalogSearchFeatures, Bool>>] = [:]
-    private static let titlePageFeatures: [KeyPath<CatalogSearchFeatures, Bool>] = [\.boxSets, \.itemCollections]
+    private static let titlePageFeatures: [KeyPath<CatalogSearchFeatures, Bool>] = [\.boxSets, \.itemCollections, \.itemsBatch]
 
     init(
         http: HTTPClient = .shared,
@@ -176,12 +176,8 @@ actor WeFlixAPI {
         do {
             let capabilities = try await apiV2Client.homeCapabilities(auth: auth)
             return (auth.account.serverId, capabilities.sectionItemLimitMax)
-        } catch let error as APIv2Error {
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): return (auth.account.serverId, nil)
-            case .problem(let problem) where problem.status == 404: return (auth.account.serverId, nil)
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            return (auth.account.serverId, nil)
         }
     }
 
@@ -263,11 +259,13 @@ actor WeFlixAPI {
     /// first page. A changed owner throws instead of returning their cards.
     /// When the server rejects the cursor because the list changed, this
     /// reads a fresh first page for the same owner and query instead, marked
-    /// `startsOver`, so the caller never resends a dead cursor.
-    func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> CatalogListPage {
+    /// `startsOver`, so the caller never resends a dead cursor. Passing
+    /// `skipTotal` skips a count on this page only, never on a restart.
+    func nextCatalogPage(_ continuation: APIv2CatalogContinuation,
+                         skipTotal: Bool = false) async throws -> CatalogListPage {
         let page: CatalogListPage
         do {
-            page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation))
+            page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation, skipTotal: skipTotal))
         } catch where APIv2Error.isCatalogRestart(error) {
             page = CatalogListPage(try await apiV2Client.catalogPage(
                 query: continuation.query, operation: continuation.operation, auth: continuation.auth
@@ -338,7 +336,8 @@ actor WeFlixAPI {
         try await mutationAuth()
     }
 
-    private func mutationAuth() async throws -> CapturedOrdinaryRequestAuth {
+    private func mutationAuth(_ supplied: CapturedOrdinaryRequestAuth? = nil) async throws -> CapturedOrdinaryRequestAuth {
+        if let supplied { return supplied }
         guard let auth = await tokenStore.captureOrdinaryRequestAuth() else {
             throw APIv2OwnerChangedBeforeDispatch()
         }
@@ -364,29 +363,61 @@ actor WeFlixAPI {
     /// `includeTechnical` the server skips the file-derived resolution /
     /// audio / subtitle facets. Facets follow the profile's library access,
     /// so the read is refused if the owner changed while it was in flight.
-    func catalogFilters(libraryId: Int?, includeTechnical: Bool = true) async throws -> APIv2CatalogFilters {
+    func catalogFilters(
+        libraryId: Int?, source: String? = nil, includeTechnical: Bool = true
+    ) async throws -> APIv2CatalogFilters {
         let auth = try await detailReadAuth()
         let filters = try await apiV2Client.catalogFilters(
-            libraryId: libraryId.map(String.init), includeTechnical: includeTechnical, auth: auth
+            libraryId: libraryId.map(String.init), source: source, includeTechnical: includeTechnical, auth: auth
         )
         try await requireCurrentOwner(auth)
         return filters
     }
 
-    func seasons(seriesId: String, libraryId: Int? = nil) async throws -> SeasonsResponse {
+    /// The series' seasons. Apple TV's season row shows labels only, so
+    /// there the posters are read only with `posters`: for the series
+    /// detail, whose missing and upcoming cards fall back to them. Other
+    /// platforms always read them.
+    func seasons(seriesId: String, libraryId: Int? = nil, posters: Bool = false) async throws -> SeasonsResponse {
         let auth = try await detailReadAuth()
         #if os(tvOS)
-        let includeArtwork: Bool? = false
+        let includeArtwork: Bool? = posters ? nil : false
         #else
         let includeArtwork: Bool? = nil
         #endif
         let seasons = try await apiV2Client.catalogSeasons(
             seriesId: seriesId, libraryId: libraryId.map(String.init),
-            artwork: await artworkQuery(.seasons), includeArtwork: includeArtwork, auth: auth
+            artwork: await artworkQuery(posters ? .seriesSeasons : .seasons), includeArtwork: includeArtwork,
+            auth: auth
         )
         let response = SeasonsResponse(seasons: try seasons.map { try Season(catalog: $0) })
         try await requireCurrentOwner(auth)
         return response
+    }
+
+    /// Whether the server lists a season's fileless episodes, and a
+    /// series' fileless seasons.
+    func unavailableEpisodesSupport() async throws -> UnavailableEpisodesSupport {
+        try await apiV2Client.unavailableEpisodesSupport()
+    }
+
+    /// The series' fileless seasons, missing or upcoming as of `today`.
+    func unavailableSeasons(seriesId: String, libraryId: Int? = nil, today: String) async throws -> [UnavailableSeason] {
+        try await apiV2Client.catalogUnavailableSeasons(
+            seriesId: seriesId, libraryId: libraryId.map(String.init), today: today,
+            artwork: await artworkQuery(.seasons))
+    }
+
+    /// The season's fileless episodes, upcoming and missing.
+    func unavailableEpisodes(seasonId: String, libraryId: Int? = nil) async throws -> [EpisodeListItem] {
+        let episodes = try await apiV2Client.catalogUnavailableEpisodes(
+            seasonId: seasonId, libraryId: libraryId.map(String.init), artwork: await artworkQuery(.episodes))
+        return try episodes.map { try EpisodeListItem(catalog: $0) }
+    }
+
+    /// What the season's missing cards offer to request.
+    func seasonRequestState(seasonId: String, libraryId: Int? = nil) async throws -> EpisodeGapSeasonRead {
+        try await apiV2Client.catalogRequestState(seasonId: seasonId, libraryId: libraryId.map(String.init))
     }
 
     func episodes(seriesId: String, seasonNumber: Int, libraryId: Int? = nil) async throws -> EpisodesResponse {
@@ -445,12 +476,8 @@ actor WeFlixAPI {
     private func catalogSearchFeatures(auth: CapturedOrdinaryRequestAuth) async throws -> CatalogSearchFeatures {
         do {
             return CatalogSearchFeatures(try await apiV2Client.catalogSearchCapabilities(auth: auth))
-        } catch let error as APIv2Error {
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): return CatalogSearchFeatures()
-            case .problem(let problem) where problem.status == 404: return CatalogSearchFeatures()
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            return CatalogSearchFeatures()
         }
     }
 
@@ -486,13 +513,8 @@ actor WeFlixAPI {
                 id: contentId, libraryId: libraryId.map(String.init),
                 artwork: await artworkQuery(.detail), auth: auth
             )
-        } catch let error as APIv2Error {
-            // A server with box sets from before this read.
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): detail = nil
-            case .problem(let problem) where problem.status == 404: detail = nil
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            detail = nil
         }
         try await requireCurrentOwner(auth)
         return detail
@@ -501,7 +523,7 @@ actor WeFlixAPI {
     /// A title-page search capability of `auth`'s server, read with that
     /// same auth so a server switch mid-read cannot file one server's answer
     /// under another. Every feature the read says yes to is kept, so a later
-    /// check for the other feature on that server needs no read.
+    /// check for another feature on that server needs no read.
     private func serverAdvertises(
         _ feature: KeyPath<CatalogSearchFeatures, Bool>,
         auth: CapturedOrdinaryRequestAuth
@@ -512,6 +534,36 @@ actor WeFlixAPI {
         try await requireCurrentOwner(auth)
         advertisedFeatures[serverId, default: []].formUnion(Self.titlePageFeatures.filter { features[keyPath: $0] })
         return features[keyPath: feature]
+    }
+
+    /// A server that cannot answer the check (405, or 501 when its search
+    /// index cannot be paged) has the individual reads.
+    func supportsCatalogItemsBatch(auth: CapturedOrdinaryRequestAuth) async throws -> Bool {
+        do {
+            return try await serverAdvertises(\.itemsBatch, auth: auth)
+        } catch APIv2Error.httpStatus(let status) where [405, 501].contains(status) {
+            return false
+        } catch APIv2Error.problem(let problem) where [405, 501].contains(problem.status) {
+            return false
+        }
+    }
+
+    /// A server downgraded since discovery can match the single-item GET
+    /// route and reject the POST with 405. Forget only this feature and let
+    /// the caller use the individual reads. Other failures stay failures.
+    func batchMemberships(ids: [String], auth: CapturedOrdinaryRequestAuth) async throws -> [String: APIv2CatalogMembership]? {
+        do {
+            return try await apiV2Client.catalogMemberships(ids: ids, auth: auth)
+        } catch let error as APIv2Error {
+            switch error {
+            case .httpStatus(404), .httpStatus(405), .serverUpdateRequired: break
+            case .problem(let problem) where [404, 405].contains(problem.status): break
+            default: throw error
+            }
+            try await requireCurrentOwner(auth)
+            advertisedFeatures[auth.account.serverId]?.remove(\.itemsBatch)
+            return nil
+        }
     }
 
     /// The collections holding the movie or series `contentId` for the
@@ -575,8 +627,8 @@ actor WeFlixAPI {
     /// `GET /api/v2/user/libraries`. The rows keep their numeric app IDs; a
     /// row whose ID is not a canonical positive integer fails the whole read
     /// rather than disappearing from the list.
-    func libraries() async throws -> LibrariesResponse {
-        let rows = try await apiV2Client.userLibraries()
+    func libraries(requestIdentity: HTTPRequestIdentity? = nil) async throws -> LibrariesResponse {
+        let rows = try await apiV2Client.userLibraries(expectedIdentity: requestIdentity)
         return LibrariesResponse(libraries: try rows.map(Library.init(v2:)))
     }
 
@@ -593,22 +645,21 @@ actor WeFlixAPI {
 
     // --- Personal data ---
 
-    /// The acting profile's whole favorites list, read page by page from
-    /// `/api/v2/favorites`. The screens filter it locally by media type.
-    func favorites() async throws -> CatalogResponse {
+    /// Whether the server lists Not interested titles. Throws on a server
+    /// that predates the feature, as on any failed read.
+    func offersNotInterested() async throws -> Bool {
         let auth = try await detailReadAuth()
-        let list = try await apiV2Client.personalListItems(
-            kind: .favorites, artwork: await artworkQuery(.lists), auth: auth
-        )
+        let offered = try await apiV2Client.offersNotInterested(auth: auth)
         try await requireCurrentOwner(auth)
-        return list
+        return offered
     }
 
-    /// The acting profile's whole watchlist from `/api/v2/watchlist`.
-    func watchlist() async throws -> CatalogResponse {
+    /// The acting profile's whole favorites, watchlist or Not interested
+    /// list, read page by page. The screens filter it locally by media type.
+    func personalList(_ kind: APIv2PersonalListKind) async throws -> CatalogResponse {
         let auth = try await detailReadAuth()
         let list = try await apiV2Client.personalListItems(
-            kind: .watchlist, artwork: await artworkQuery(.lists), auth: auth
+            kind: kind, artwork: await artworkQuery(.lists), auth: auth
         )
         try await requireCurrentOwner(auth)
         return list
@@ -639,23 +690,9 @@ actor WeFlixAPI {
     func collectionCapabilitiesIfSupported() async throws -> APIv2CollectionCapabilities? {
         do {
             return try await collectionCapabilities()
-        } catch let error as APIv2Error {
-            switch error {
-            case .serverUpdateRequired, .httpStatus(404): return nil
-            case .problem(let problem) where problem.status == 404: return nil
-            default: throw error
-            }
+        } catch let error as APIv2Error where error.indicatesMissingEndpoint {
+            return nil
         }
-    }
-
-    /// Every display card in a personal collection, read as catalog pages.
-    func collectionItems(collectionId: String) async throws -> CatalogResponse {
-        let auth = try await detailReadAuth()
-        let cards = try await apiV2Client.personalCollectionCards(
-            id: collectionId, artwork: await artworkQuery(.cards), auth: auth
-        )
-        try await requireCurrentOwner(auth)
-        return cards
     }
 
     /// `non_retryable`: dispatched once. A lost answer may still have created
@@ -664,13 +701,7 @@ actor WeFlixAPI {
         name: String,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws -> UserCollection {
-        let resolvedAuth: CapturedOrdinaryRequestAuth
-        if let auth {
-            resolvedAuth = auth
-        } else {
-            resolvedAuth = try await mutationAuth()
-        }
-        return try await apiV2Client.createCollection(name: name, auth: resolvedAuth)
+        return try await apiV2Client.createCollection(name: name, auth: try await mutationAuth(auth))
     }
 
     /// The canonical collection and the version an edit of it must send.
@@ -697,17 +728,11 @@ actor WeFlixAPI {
         position: Int = 0,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws {
-        let resolvedAuth: CapturedOrdinaryRequestAuth
-        if let auth {
-            resolvedAuth = auth
-        } else {
-            resolvedAuth = try await mutationAuth()
-        }
         try await apiV2Client.addItemToCollection(
             collectionId: collectionId,
             itemId: itemId,
             position: position,
-            auth: resolvedAuth
+            auth: try await mutationAuth(auth)
         )
     }
 
@@ -716,16 +741,10 @@ actor WeFlixAPI {
         itemId: String,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws {
-        let resolvedAuth: CapturedOrdinaryRequestAuth
-        if let auth {
-            resolvedAuth = auth
-        } else {
-            resolvedAuth = try await mutationAuth()
-        }
         try await apiV2Client.removeItemFromCollection(
             collectionId: collectionId,
             itemId: itemId,
-            auth: resolvedAuth
+            auth: try await mutationAuth(auth)
         )
     }
 
@@ -741,6 +760,16 @@ actor WeFlixAPI {
     }
 
     // --- Profile Sections Layout ---
+
+    /// The page's rows with their configs, without the profile's saved overrides.
+    func profileSectionSettings(
+        scope: ProfileSectionsScope,
+        auth: CapturedOrdinaryRequestAuth
+    ) async throws -> [APIv2ProfileSectionSetting] {
+        let rows = try await apiV2Client.profileSectionSettings(scope: scope, auth: auth)
+        try await requireCurrentOwner(auth)
+        return rows
+    }
 
     func profileLayout(scope: ProfileSectionsScope = .home) async throws -> APIv2ProfileLayoutRead {
         let auth = try await detailReadAuth()
@@ -892,6 +921,13 @@ actor WeFlixAPI {
 
     // --- Profiles ---
 
+    func profileAvatarCatalog(locale: String) async -> [ProfileAvatarCatalog.Category] {
+        guard let catalog = try? await apiV2Client.profileAvatarCatalog(locale: locale), catalog.isValid else {
+            return ProfileAvatarCatalog.legacyCategories
+        }
+        return catalog.categories
+    }
+
     func listProfiles() async throws -> [UserProfile] {
         try await apiV2Client.householdProfiles()
     }
@@ -968,6 +1004,17 @@ enum APIError: LocalizedError {
             return AppLanguage.string(.errorsAppleHttpStatus("\(code)"))
         case .unsupportedMedia(let message):
             return message
+        }
+    }
+}
+
+extension APIv2Error {
+    /// A legacy server or an absent optional route, never a transient failure.
+    var indicatesMissingEndpoint: Bool {
+        switch self {
+        case .serverUpdateRequired, .httpStatus(404): true
+        case .problem(let problem): problem.status == 404
+        default: false
         }
     }
 }

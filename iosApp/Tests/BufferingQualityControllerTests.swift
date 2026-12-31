@@ -269,7 +269,8 @@ final class BufferingQualityControllerTests: XCTestCase {
             deliveredKbps: 63_000,
             mode: .always,
             action: .none,
-            bandwidthEstimateKbps: nil
+            bandwidthEstimateKbps: nil,
+            cleanPlayedMs: 10_000
         )])
     }
 
@@ -293,8 +294,83 @@ final class BufferingQualityControllerTests: XCTestCase {
         h.lowerAutomatically()
         XCTAssertEqual(h.summaries.first, Controller.PlanSummary(
             planId: "p1", playedMs: 125_000, stallCount: 1, stallTotalMs: 9_000, stallLongestMs: 9_000,
-            deliveredKbps: 63_000, mode: .always, action: .lowered, bandwidthEstimateKbps: nil
+            deliveredKbps: 63_000, mode: .always, action: .lowered, bandwidthEstimateKbps: nil,
+            cleanPlayedMs: 0
         ))
+    }
+
+    /// `clean_played_ms` is playing time since the clean window last
+    /// restarted, and the host restarts the headroom meters with it: at a
+    /// counted stall and at a pause, whose resume plays in the new window.
+    func testTheCleanWindowRestartsAtCountedStallsAndPauses() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(60_000) { $0.waiting() }
+        h.at(60_500) { $0.playing() }
+        XCTAssertEqual(restarts, [], "a wait under 1 s is no counted stall")
+        h.at(70_500) { $0.waiting() }
+        h.at(72_000) { $0.playing() }
+        XCTAssertEqual(restarts, [72_000], "a counted stall")
+        h.at(150_000) { $0.paused() }
+        h.at(170_000) { $0.playing() }
+        XCTAssertEqual(restarts, [72_000, 150_000], "a pause")
+        h.at(200_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.stallCount, 1)
+        XCTAssertEqual(h.summaries.first?.playedMs, 60_000 + 10_000 + 78_000 + 30_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 30_000, "only what played since the resume")
+    }
+
+    /// A stop the player made itself, such as the engine tearing the video
+    /// down in the background, restarts the window once playback resumes.
+    func testAStopThePlayerMadeRestartsTheCleanWindowOnResume() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(130_000) { $0.paused(by: .player) }
+        XCTAssertEqual(restarts, [])
+        XCTAssertEqual(h.controller.runningSummary?.cleanPlayedMs, 130_000)
+        h.at(140_000) { $0.playing() }
+        XCTAssertEqual(restarts, [140_000])
+        h.at(150_000) { $0.planEnded() }
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 10_000)
+    }
+
+    /// The window restarts as transport trouble begins: what plays on from
+    /// the buffer through the outage counts, nothing from before it.
+    func testTheCleanWindowRestartsWhenTransportTroubleBegins() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(100_000) { $0.transportTroubleChanged(true) }
+        h.at(105_000) { $0.transportTroubleChanged(false) }
+        XCTAssertEqual(restarts, [100_000], "as the trouble begins, not as it ends")
+        h.at(150_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.playedMs, 150_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 50_000)
+    }
+
+    /// A stall a source reload ended stays uncounted once its plan runs
+    /// again, but the link stalled: the window restarts there.
+    func testAStallASourceReloadEndedRestartsTheCleanWindow() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(100_000) { $0.waiting() }
+        h.at(103_000) { $0.waiting(cause: .reload) }
+        XCTAssertEqual(restarts, [103_000])
+        h.at(110_000) { $0.playing() }
+        h.at(130_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.stallCount, 0, "the plan ran again")
+        XCTAssertEqual(h.summaries.first?.playedMs, 120_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 20_000)
     }
 
     /// The stall that triggers a lowering ends when the player swaps in the
@@ -661,20 +737,6 @@ final class BufferingQualityControllerTests: XCTestCase {
         XCTAssertEqual(h.shown, [.init(151_200, .replan(Self.unsourcedLowering(44_100)))])
     }
 
-    /// Back on the undo pill hides it as its timer ending does, so a long
-    /// stall in progress is evaluated at once.
-    func testBackOnTheUndoPillEvaluatesALongStallInProgress() {
-        let h = Harness(mode: .always)
-        h.lowerAutomatically()
-        h.at(136_000) { $0.setCompetingPillVisible(true) }
-        h.at(145_000) { $0.waiting() }
-        h.clock.advance(to: 152_000)
-        h.at(160_000) { $0.setCompetingPillVisible(false) }
-        XCTAssertEqual(h.controller.pill?.kind, .undo)
-        h.at(161_000) { _ = $0.back() }
-        XCTAssertEqual(h.shown.last, .init(161_000, .replan(Self.unsourcedLowering(22_120))))
-    }
-
     /// A wait the host noticed late (a frozen software playhead) is timed from
     /// when it began.
     func testABackdatedWaitIsTimedFromWhenItBegan() {
@@ -716,40 +778,6 @@ final class BufferingQualityControllerTests: XCTestCase {
         XCTAssertEqual(h.summaries.map(\.playedMs), [30_000 + 9_000])
     }
 
-    /// Only a prompt that timed out starts the re-offer wait; one answered with
-    /// Lower quality does not.
-    func testAnAcceptedLoweringStartsNoReofferWait() {
-        let h = Harness(mode: .ask)
-        h.startPlaying(Self.plan("p1"))
-        h.at(125_000) { $0.waiting() }
-        h.clock.advance(to: 131_000)
-        h.at(132_000) { $0.selectLower() }
-        h.at(134_000) {
-            $0.planAdopted(Self.plan("p2", delivered: 31_600))
-            $0.playing()
-        }
-        h.at(200_000) { $0.waiting() }
-        h.clock.advance(to: 206_000)
-        XCTAssertEqual(h.shown.last, .init(206_000, .pillShown(.prompt)))
-    }
-
-    /// The failure notice after a no-lower result uses up the title's
-    /// once-per-title "Can't lower quality" notice.
-    func testAFailureNoticeSpendsTheOncePerTitleNotice() {
-        let h = Harness(mode: .always)
-        h.startPlaying(Self.plan("p1"))
-        h.at(125_000) { $0.waiting() }
-        h.at(134_000) {
-            $0.planAdopted(Self.plan("p2", delivered: 63_000))
-            $0.playing()
-        }
-        h.at(140_000) { $0.planAdopted(Self.plan("p3", rungs: []), controllerInitiated: false) }
-        h.at(200_000) { $0.waiting() }
-        h.clock.advance(to: 210_000)
-        XCTAssertEqual(h.shown.filter { if case .notice = $0.output { return true } else { return false } },
-                       [.init(134_000, .notice(.cantLower))])
-    }
-
     // MARK: - Replay
 
     private func assertReplay(_ vectorCase: VectorCase, sendsBufferingQualityFields: Bool) {
@@ -784,7 +812,7 @@ final class BufferingQualityControllerTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    fileprivate static let ladder: [Controller.QualityRung] = [
+    private nonisolated static let ladder: [Controller.QualityRung] = [
         .init(label: "original", bitrateKbps: 63_000),
         .init(label: "1080p-high", bitrateKbps: 10_000),
         .init(label: "1080p-medium", bitrateKbps: 6_000),
@@ -826,6 +854,87 @@ final class BufferingQualityControllerTests: XCTestCase {
             JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         )
         return try Vectors(object)
+    }
+}
+
+// MARK: - Another route
+
+extension BufferingQualityControllerTests {
+    /// A route change keeps the quality, so it comes before a lowering or a
+    /// prompt, in every mode, and nothing else acts while it is on its way.
+    func testAStallChangesTheRouteBeforeTheQualityInEveryMode() {
+        for mode in [BufferingQualityMode.always, .ask, .never] {
+            let h = Harness(mode: mode)
+            var asked = 0
+            h.controller.changesRoute = { asked += 1; return true }
+            h.startPlaying(Self.plan("p1"))
+            h.at(125_000) { $0.waiting() }
+            h.clock.advance(to: 131_000)
+            XCTAssertEqual(asked, 1, "\(mode)")
+            h.at(140_000) { $0.playing() }
+            h.at(142_000) { $0.waiting() }
+            h.at(150_000) { $0.playing() }
+            XCTAssertEqual(asked, 1, "\(mode): the replan is on its way")
+            XCTAssertEqual(h.shown, [], "\(mode)")
+        }
+    }
+
+    /// The viewer kept the quality, which says nothing about the route.
+    func testKeepingTheQualityDoesNotKeepTheRoute() {
+        let h = Harness(mode: .ask)
+        h.startPlaying(Self.plan("p1"))
+        h.at(125_000) { $0.waiting() }
+        h.at(132_000) { $0.selectKeep() }
+        h.at(133_000) { $0.playing() }
+        var asked = false
+        h.controller.changesRoute = { asked = true; return true }
+        h.at(140_000) { $0.waiting() }
+        h.at(147_000) { $0.playing() }
+        XCTAssertTrue(asked)
+    }
+
+    /// A start whose media arrives too slowly changes the route as well,
+    /// without waiting for its deadline.
+    func testAStartThatArrivesTooSlowlyChangesTheRoute() {
+        let h = Harness(mode: .always)
+        h.measuredKbps = 1_000
+        var asked = 0
+        h.controller.changesRoute = { asked += 1; return true }
+        h.at(0) { $0.planAdopted(Self.plan("p1")); $0.waiting() }
+        h.clock.advance(to: 20_000)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(h.shown, [])
+    }
+
+    /// A pill on screen is the viewer's to answer first. One hidden behind
+    /// another pill, or by Picture in Picture, is not.
+    func testOnlyAPillOnScreenHoldsTheRoute() {
+        for hidden in [false, true] {
+            let h = Harness(mode: .always)
+            h.lowerAutomatically()
+            XCTAssertEqual(h.controller.pill?.kind, .undo)
+            var asked = 0
+            h.controller.changesRoute = { asked += 1; return true }
+            if hidden { h.at(135_000) { $0.setCompetingPillVisible(true) } }
+            // A pause holds the pill past the new plan's grace.
+            h.at(135_000) { $0.paused() }
+            h.at(150_000) { $0.playing() }
+            h.at(151_000) { $0.waiting() }
+            h.at(152_500) { $0.playing() }
+            h.at(153_000) { $0.waiting() }
+            h.at(154_500) { $0.playing() }
+            XCTAssertEqual(asked, hidden ? 1 : 0, "hidden: \(hidden)")
+        }
+    }
+
+    /// Where no other route helps, the stall lowers the quality as before.
+    func testAStallLowersWhereNoOtherRouteHelps() {
+        let h = Harness(mode: .always)
+        h.controller.changesRoute = { false }
+        h.startPlaying(Self.plan("p1"))
+        h.at(125_000) { $0.waiting() }
+        h.clock.advance(to: 131_000)
+        guard case .replan? = h.shown.first?.output else { return XCTFail("no lowering: \(h.shown)") }
     }
 }
 

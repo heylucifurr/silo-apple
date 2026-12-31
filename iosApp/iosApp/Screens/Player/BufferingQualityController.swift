@@ -235,6 +235,23 @@ final class BufferingQualityController {
         /// The rate the plan's media requests received data, which the
         /// player measures and adds to a summary it sends at once.
         var throughputKbps: Int? = nil
+        /// Conservative post-stall link headroom measured by the player.
+        var headroomKbps: Int? = nil
+        /// `clean_played_ms`: continuous playing time in the clean window
+        /// (``onCleanWindowRestart``).
+        var cleanPlayedMs: Int? = nil
+    }
+
+    /// Why playback stopped (``paused(by:)``).
+    enum PauseCause: Equatable {
+        /// The viewer paused, or an audio interruption holds playback.
+        case viewer
+        /// The media reached its end.
+        case end
+        /// The player stopped while the viewer means to play: AVPlayer
+        /// pausing as its item ends, before the end is reported, or the
+        /// engine tearing the video down in the background.
+        case player
     }
 
     enum Output: Equatable {
@@ -262,6 +279,14 @@ final class BufferingQualityController {
         }
     }
     @ObservationIgnored var onOutput: ((Output) -> Void)?
+    /// The clean window restarted: `clean_played_ms` counts again from 0, and
+    /// the host restarts the headroom meters' tallies with it, so no time or
+    /// bytes from before count. A window opens with each plan and restarts
+    /// at a counted stall, a stall a source reload ended, a pause (resuming
+    /// plays in the new window; reaching the end is no pause, see
+    /// ``paused(by:)``) and the start of transport trouble (an outage,
+    /// failing media requests or a silent link).
+    @ObservationIgnored var onCleanWindowRestart: (() -> Void)?
     /// What the playing plan's media has measurably arrived at so far, in
     /// kbps, or nil when the player has no figure for it. Read when a
     /// lowering needs evidence that the link is too slow for the plan, and
@@ -279,6 +304,10 @@ final class BufferingQualityController {
     /// of a shared link included: what a lowering sends as
     /// `observed_throughput_kbps`, else ``measuredThroughputKbps``.
     @ObservationIgnored var linkThroughputKbps: () -> Int? = { nil }
+    /// Asked at every trigger, ahead of the quality ladder: moves the plan to
+    /// another route that can carry it as it is. True when the player is
+    /// about to send that replan, which then stands for this trigger.
+    @ObservationIgnored var changesRoute: () -> Bool = { false }
 
     /// The actionable pill on screen, or nil.
     private(set) var pill: Pill?
@@ -416,6 +445,7 @@ final class BufferingQualityController {
 
     func playing() {
         let now = nowMs
+        if current?.cleanWindowRestartsOnResume == true { restartCleanWindow() }
         isPaused = false
         rendererWaiting = false
         // The plan ran again: a reload that ended its stall did not end it.
@@ -461,12 +491,23 @@ final class BufferingQualityController {
         refreshPill()
     }
 
-    func paused() {
+    /// Playback stopped. Reaching the end keeps the clean window, so the
+    /// summary the plan sends before the next item starts still carries its
+    /// clean playing time and headroom. The viewer's pause restarts it. A
+    /// stop the player made itself restarts it only once playback resumes:
+    /// AVPlayer pauses as its item ends before the end is reported, and the
+    /// end that follows keeps the window.
+    func paused(by cause: PauseCause = .viewer) {
         let now = nowMs
         rendererWaiting = false
         leavePlaying(at: now)
         endStall(at: now, resumed: false)
         isPaused = true
+        switch cause {
+        case .viewer: restartCleanWindow()
+        case .end: current?.cleanWindowRestartsOnResume = false
+        case .player: current?.cleanWindowRestartsOnResume = true
+        }
         refreshPill()
     }
 
@@ -482,7 +523,7 @@ final class BufferingQualityController {
         guard trouble != transportTrouble else { return }
         transportTrouble = trouble
         let now = nowMs
-        if !trouble { transportTroubleEndedAt = now }
+        if trouble { restartCleanWindow() } else { transportTroubleEndedAt = now }
         guard let state = current, var stall = state.stall else { return }
         if trouble {
             stall.measuredFrom = nil
@@ -638,6 +679,15 @@ final class BufferingQualityController {
         clearHistory(at: nowMs)
     }
 
+    /// The switch between the Wi-Fi and cellular qualities kept the plan that
+    /// plays, which now stands for `quality`: Auto, or a rung's label. What
+    /// played cleanly on the old connection says nothing about the new one.
+    func qualityChanged(keepingPlanAt quality: String) {
+        current?.plan.quality = quality
+        qualityChanged()
+        restartCleanWindow()
+    }
+
     /// The viewer picked a quality from the menu and the player sent it. Any
     /// pill hides, and nothing prompts or lowers while the pick is pending.
     /// The answer, history and kept estimate change only when its plan is
@@ -693,6 +743,15 @@ final class BufferingQualityController {
         // only on evidence; without it, as if nothing triggered. After that a
         // stall lowers either way, but only evidence makes it a link fact.
         guard attemptStage == .played || arrivesSlowly(state.plan) else { return }
+
+        // A route change keeps the quality, so neither the mode nor an
+        // answer about quality holds it back. A pill on screen, which the
+        // viewer can still answer, does.
+        if !pickPending, rearmTimer == nil, pill == nil, changesRoute() {
+            withdrawPill()
+            holdTriggersUntilAdoption(at: now)
+            return
+        }
 
         // A suppressed trigger leaves history intact for a later evaluation.
         if answered || pickPending || rearmTimer != nil || presented != nil { return }
@@ -860,13 +919,17 @@ final class BufferingQualityController {
         pendingReplan = action == .restored ? nil : PendingReplan(
             automatic: action == .lowered, fromKbps: fromKbps, priorKeptEstimateKbps: priorKept
         )
-        // Triggers on this plan wait for the adoption, or for the rearm if the
-        // replan fails or its plan never arrives.
+        holdTriggersUntilAdoption(at: now)
+        emit(.replan(request))
+    }
+
+    /// Triggers on this plan wait for the adoption, or for the rearm if the
+    /// replan fails or its plan never arrives.
+    private func holdTriggersUntilAdoption(at now: Int) {
         suppressionTimer?.cancel()
         suppressionTimer = nil
         rearmTimer?.cancel()
         rearmTimer = schedule(at: now + Self.rearmAfterUnadoptedMs) { $0.rearm() }
-        emit(.replan(request))
     }
 
     private func rearm() {
@@ -933,16 +996,33 @@ final class BufferingQualityController {
         guard var state = current, let stall = state.stall else { return }
         state.stall = nil
         state.recordStall(measuredMs: stall.measured(at: now))
+        var restartsCleanWindow = false
         if let from = stall.timedFrom, !transportTrouble, now - from >= Self.stallMinMs {
             if resumed {
                 state.endedStalls.append(EndedStall(at: now, long: now - from >= Self.longStallMs))
                 state.stallCount += 1
+                restartsCleanWindow = true
             } else if byReload {
+                // Uncounted if the plan runs again (``playing()``), but the
+                // link stalled all the same.
                 state.stallEndedByReload = true
+                restartsCleanWindow = true
             }
         }
         current = state
         cancelStallTimers()
+        if restartsCleanWindow { restartCleanWindow() }
+    }
+
+    /// Restarts the playing plan's clean window (``onCleanWindowRestart``).
+    /// Playback that runs on through it, as through an outage, counts from
+    /// now.
+    private func restartCleanWindow() {
+        guard current != nil else { return }
+        current?.cleanPlayedMs = 0
+        current?.cleanWindowFrom = nowMs
+        current?.cleanWindowRestartsOnResume = false
+        onCleanWindowRestart?()
     }
 
     /// Prompt timeout, rearm, or a quality change: history clears with startup
@@ -987,7 +1067,7 @@ final class BufferingQualityController {
 
     private func leavePlaying(at now: Int) {
         guard let since = playingSince else { return }
-        current?.playedMs += now - since
+        current?.addPlayed(from: since, to: now)
         playingSince = nil
     }
 
@@ -1007,18 +1087,19 @@ final class BufferingQualityController {
     /// `state`'s books closed at `now`.
     private func summary(closing state: PlanState, at now: Int) -> PlanSummary {
         var state = state
-        if let since = playingSince {
-            state.playedMs += now - since
-        }
+        if let since = playingSince { state.addPlayed(from: since, to: now) }
+        var activeCountedStall = false
         if let stall = state.stall {
             // A stall still running when its plan ends ends with it, and it
             // counts if it reached STALL_MIN_MS outside trouble.
             state.recordStall(measuredMs: stall.measured(at: now))
             if !transportTrouble, let from = stall.timedFrom, now - from >= Self.stallMinMs {
                 state.stallCount += 1
+                activeCountedStall = true
             }
         } else if state.stallEndedByReload {
             state.stallCount += 1
+            activeCountedStall = true
         }
         return PlanSummary(
             planId: state.plan.id,
@@ -1029,7 +1110,8 @@ final class BufferingQualityController {
             deliveredKbps: state.plan.deliveredKbps,
             mode: mode,
             action: state.action,
-            bandwidthEstimateKbps: state.plan.requestedBandwidthEstimateKbps
+            bandwidthEstimateKbps: state.plan.requestedBandwidthEstimateKbps,
+            cleanPlayedMs: activeCountedStall ? 0 : state.cleanPlayedMs
         )
     }
 
@@ -1150,12 +1232,24 @@ final class BufferingQualityController {
         var reloading = false
 
         var playedMs = 0
+        /// Playing time in the clean window, which opens with the plan and
+        /// last restarted at `cleanWindowFrom` (0 until it first does).
+        var cleanPlayedMs = 0
+        var cleanWindowFrom = 0
+        /// The player stopped on its own (``PauseCause/player``): the window
+        /// restarts if playback resumes rather than reaching the end.
+        var cleanWindowRestartsOnResume = false
         var stallCount = 0
         /// A source reload ended a stall that had reached `STALL_MIN_MS`, and
         /// the plan has not run since.
         var stallEndedByReload = false
         var stallTotalMs = 0
         var stallLongestMs = 0
+
+        mutating func addPlayed(from since: Int, to now: Int) {
+            playedMs += max(0, now - since)
+            cleanPlayedMs += max(0, now - max(since, cleanWindowFrom))
+        }
 
         mutating func recordStall(measuredMs: Int) {
             guard measuredMs > 0 else { return }

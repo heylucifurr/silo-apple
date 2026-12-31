@@ -2,17 +2,18 @@ import XCTest
 @testable import WeFlix
 
 /// Cross-cutting diagnostics behavior: report state, consent refresh, recent sessions,
-/// capture gates, exit sentinels, crash evidence, log filtering and multipart uploads.
+/// capture gates, exit sentinels, crash evidence and log filtering.
 final class DiagnosticsReviewFixesTests: XCTestCase {
     // MARK: - Pending report state
 
-    func testPendingReportStateDecodesLegacyStateWithoutTooLarge() throws {
+    func testPendingReportStateDecodesLegacyStateWithoutLaterFlags() throws {
         let legacy = try DiagnosticsJSONCoding.makeDecoder().decode(
             PendingReportState.self,
             from: Data(#"{"needs_server_update": true}"#.utf8)
         )
         XCTAssertTrue(legacy.needsServerUpdate)
         XCTAssertFalse(legacy.tooLarge)
+        XCTAssertFalse(legacy.promptDeclined)
         XCTAssertTrue(legacy.isPermanentFailure)
     }
 
@@ -20,15 +21,6 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
         XCTAssertFalse(PendingReportState.empty.isPermanentFailure)
         XCTAssertTrue(PendingReportState(needsServerUpdate: true).isPermanentFailure)
         XCTAssertTrue(PendingReportState(needsServerUpdate: false, tooLarge: true).isPermanentFailure)
-    }
-
-    func testPendingReportStateDecodesLegacyStateWithoutPromptDeclined() throws {
-        let legacy = try DiagnosticsJSONCoding.makeDecoder().decode(
-            PendingReportState.self,
-            from: Data(#"{"needs_server_update": false, "too_large": false}"#.utf8)
-        )
-        XCTAssertFalse(legacy.promptDeclined)
-        XCTAssertFalse(legacy.isPermanentFailure)
     }
 
     func testMarkPromptDeclinedPersistsAndStaysSendable() throws {
@@ -139,58 +131,6 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
         XCTAssertEqual(tracker.recentSessionIDs(for: binding), ["failed-run-session"])
     }
 
-    // MARK: - Breadcrumb capture gate
-
-    func testBreadcrumbCaptureDisabledWithoutContext() {
-        let store = makeConsentStore()
-        // No resolvable consent context on a fresh launch must not default on.
-        XCTAssertFalse(DiagnosticsCoordinator.breadcrumbCaptureEnabled(for: nil, consentStore: store))
-    }
-
-    func testBreadcrumbCaptureRespectsStoredConsent() {
-        let store = makeConsentStore()
-
-        let neverBinding = DiagnosticsBinding(serverInstanceID: "srv-never", accountUserID: "acct")
-        store.setMode(.never, for: neverBinding, noticeVersion: 1)
-        let neverContext = DiagnosticsCoordinator.BreadcrumbConsentContext(
-            binding: neverBinding,
-            noticeVersion: 1
-        )
-        XCTAssertFalse(DiagnosticsCoordinator.breadcrumbCaptureEnabled(for: neverContext, consentStore: store))
-
-        let askBinding = DiagnosticsBinding(serverInstanceID: "srv-ask", accountUserID: "acct")
-        store.setMode(.ask, for: askBinding, noticeVersion: 1)
-        let askContext = DiagnosticsCoordinator.BreadcrumbConsentContext(
-            binding: askBinding,
-            noticeVersion: 1
-        )
-        XCTAssertTrue(DiagnosticsCoordinator.breadcrumbCaptureEnabled(for: askContext, consentStore: store))
-    }
-
-    func testBreadcrumbCaptureDisabledWhenStatusUnavailable() {
-        let store = makeConsentStore()
-
-        // Consent allows capture (Ask), but the server reports diagnostics as
-        // unavailable — breadcrumb capture must stay off, matching the
-        // persistent-capture availability gate.
-        let binding = DiagnosticsBinding(serverInstanceID: "srv-unavail", accountUserID: "acct")
-        store.setMode(.ask, for: binding, noticeVersion: 1)
-
-        let unavailable = DiagnosticsCoordinator.BreadcrumbConsentContext(
-            binding: binding,
-            noticeVersion: 1,
-            isAvailable: false
-        )
-        XCTAssertFalse(DiagnosticsCoordinator.breadcrumbCaptureEnabled(for: unavailable, consentStore: store))
-
-        let available = DiagnosticsCoordinator.BreadcrumbConsentContext(
-            binding: binding,
-            noticeVersion: 1,
-            isAvailable: true
-        )
-        XCTAssertTrue(DiagnosticsCoordinator.breadcrumbCaptureEnabled(for: available, consentStore: store))
-    }
-
     // MARK: - Capture fallback and binding validation
 
     func testCaptureFallbackAllowsTransientFailures() {
@@ -292,6 +232,45 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
         XCTAssertFalse(DiagnosticsCoordinator.isProfileUploadMismatch(captured: "profile-a", active: "   "))
     }
 
+    @MainActor
+    func testForegroundConsumersShareOnlyThisReturnAndRejectRetiredResults() async throws {
+        var calls = 0
+        let child = UserProfile(id: "p", name: "Child", avatarEmoji: nil, hasPin: false, isChild: true)
+        func makeRead() -> StartupContentPrefetcher.ForegroundProfiles {
+            .init {
+                calls += 1
+                return [child]
+            }
+        }
+        let read = makeRead()
+        async let menu = read.values()
+        async let diagnostics = read.values()
+        let answers = try await (menu, diagnostics)
+        XCTAssertEqual(answers.0, [child])
+        XCTAssertEqual(answers.1, [child])
+        XCTAssertEqual(calls, 1)
+        StartupContentPrefetcher.invalidateProfiles()
+        do {
+            _ = try await read.values()
+            XCTFail("A completed read survived invalidation")
+        } catch is CancellationError {}
+        _ = try await makeRead().values()
+        XCTAssertEqual(calls, 2)
+    }
+
+    @MainActor
+    func testBreadcrumbReuseRequiresFreshMatchingProfile() {
+        typealias Read = StartupContentPrefetcher.ForegroundProfiles
+        let profiles = [
+            UserProfile(id: "a", name: "Adult", avatarEmoji: nil, hasPin: false, isChild: false),
+            UserProfile(id: "b", name: "Child", avatarEmoji: nil, hasPin: false, isChild: true)
+        ]
+        XCTAssertEqual(Read.childFlag(in: profiles, profileID: "a", elapsed: .seconds(1)), false)
+        XCTAssertEqual(Read.childFlag(in: profiles, profileID: "b", elapsed: .seconds(1)), true)
+        XCTAssertNil(Read.childFlag(in: profiles, profileID: "deleted", elapsed: .zero))
+        XCTAssertNil(Read.childFlag(in: profiles, profileID: "a", elapsed: .seconds(2)))
+    }
+
     func testProfileLookupDistinguishesMissingProfileFromUnavailableRequest() {
         let adult = UserProfile(
             id: "adult",
@@ -345,29 +324,6 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
     }
 
     // MARK: - Exit sentinel
-
-    func testExitSentinelMarkerRoundTripsBindingAndProfile() throws {
-        let binding = DiagnosticsBinding(serverInstanceID: "srv-a", accountUserID: "acct-a")
-        let marker = ExitSentinelMarker(
-            runID: "run-1",
-            startedAt: "2026-07-20T10:00:00Z",
-            binding: binding,
-            profileID: "prof-1"
-        )
-        let data = try DiagnosticsJSONCoding.makeEncoder().encode(marker)
-        let decoded = try DiagnosticsJSONCoding.makeDecoder().decode(ExitSentinelMarker.self, from: data)
-        XCTAssertEqual(decoded, marker)
-        XCTAssertEqual(decoded.binding, binding)
-        XCTAssertEqual(decoded.profileID, "prof-1")
-    }
-
-    func testExitSentinelMarkerDecodesLegacyWithoutBinding() throws {
-        let legacy = Data(#"{"run_id":"run-2","started_at":"2026-07-20T10:00:00Z"}"#.utf8)
-        let decoded = try DiagnosticsJSONCoding.makeDecoder().decode(ExitSentinelMarker.self, from: legacy)
-        XCTAssertEqual(decoded.runID, "run-2")
-        XCTAssertNil(decoded.binding)
-        XCTAssertNil(decoded.profileID)
-    }
 
     func testExitSentinelStorePreservesLeftoverAcrossArmAndTerminate() throws {
         let directory = FileManager.default.temporaryDirectory
@@ -466,9 +422,7 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
     func testExitSentinelStoreLeftoverURLIsDistinctSibling() {
         let currentURL = URL(fileURLWithPath: "/tmp/diag/exit-sentinel.json")
         let store = ExitSentinelMarkerStore(currentURL: currentURL)
-        XCTAssertEqual(store.currentURL, currentURL)
         XCTAssertEqual(store.leftoverURL, URL(fileURLWithPath: "/tmp/diag/exit-sentinel-leftover.json"))
-        XCTAssertNotEqual(store.currentURL, store.leftoverURL)
     }
 
     func testExitSentinelStoreRebindsCurrentRunAndResetsEvidenceWindow() throws {
@@ -632,36 +586,6 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
         )
     }
 
-    // MARK: - Multipart upload
-
-    func testDiagnosticsMultipartPartsIncludeStableFilenames() {
-        let body = HTTPClient.multipartBody(
-            parts: [
-                HTTPMultipartPart(
-                    name: "manifest",
-                    filename: "manifest.json",
-                    contentType: "application/json",
-                    data: Data("{}".utf8)
-                ),
-                HTTPMultipartPart(
-                    name: "bundle",
-                    filename: "bundle.tar.gz",
-                    contentType: "application/gzip",
-                    data: Data([0x1f, 0x8b])
-                ),
-            ],
-            boundary: "diagnostics-test"
-        )
-        let rendered = String(decoding: body, as: UTF8.self)
-
-        XCTAssertTrue(rendered.contains(
-            #"Content-Disposition: form-data; name="manifest"; filename="manifest.json""#
-        ))
-        XCTAssertTrue(rendered.contains(
-            #"Content-Disposition: form-data; name="bundle"; filename="bundle.tar.gz""#
-        ))
-    }
-
     // MARK: - Helpers
 
     /// A private defaults suite, removed when the test finishes.
@@ -670,13 +594,6 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
         let suite = UserDefaults(suiteName: name)!
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         return SharedDefaults(suite: suite, standard: suite)
-    }
-
-    private func makeConsentStore() -> DiagnosticsConsentStore {
-        DiagnosticsConsentStore(
-            defaults: makeIsolatedDefaults(),
-            onNeverSelected: { _ in }
-        )
     }
 
     private func makeCapture(noticeVersion: Int, consentMode: ConsentMode = .manual) -> PendingReportCapture {

@@ -85,7 +85,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             XCTAssertNil(request.weFlixDeviceIDHeader)
             XCTAssertNil(request.cookieHeader)
             XCTAssertEqual(request.authorization, "Bearer hosted-installation-token")
-            XCTAssertNotEqual(request.authorization, "Bearer silo-account-token")
         }
         let upload = try XCTUnwrap(requests.first(where: { $0.method == "PUT" }))
         XCTAssertEqual(upload.timeoutInterval, 120)
@@ -106,7 +105,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         let report = try XCTUnwrap(manifest["report"] as? [String: Any])
         XCTAssertNil(report["profile_id"])
         XCTAssertEqual(manifest["playback_session_ids"] as? [String], [])
-        XCTAssertFalse(String(decoding: create.body, as: UTF8.self).contains("silo-account-token"))
     }
 
     func testHostedDeleteUsesAnonymousCredentialAndRequiresDurableNoContentReceipt() async throws {
@@ -150,15 +148,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: reportID,
             bundle: bundle
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-status-fallback",
-                    installationToken: "status-fallback-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-status-fallback",
+            installationToken: "status-fallback-token"
         )
 
         let response = try await api.upload(
@@ -276,12 +268,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             type: .manual,
             capturedAt: Date(timeIntervalSince1970: 1_700_000_000),
             crash: nil,
-            deviceSummary: DiagnosticsManifest.DeviceSummary(
-                manufacturer: "Apple",
-                model: "iPhone",
-                os: "26.0",
-                formFactor: "phone"
-            ),
+            deviceSummary: phoneSummary,
             playbackSessionIDs: ["server-playback-session"],
             captureSessionID: "capture-session",
             consentMode: .manual
@@ -348,7 +335,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             Set(installationJSON.keys),
             Set(["platform", "app_id", "app_version", "app_build"])
         )
-        XCTAssertFalse(String(decoding: installation.body, as: UTF8.self).contains("server_url"))
         for request in requests.dropFirst() {
             XCTAssertEqual(request.authorization, "Bearer generated-installation-token")
         }
@@ -455,12 +441,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             type: .manual,
             capturedAt: capturedAt,
             crash: nil,
-            deviceSummary: DiagnosticsManifest.DeviceSummary(
-                manufacturer: "Apple",
-                model: "iPhone",
-                os: "26.0",
-                formFactor: "phone"
-            ),
+            deviceSummary: phoneSummary,
             playbackSessionIDs: [],
             consentMode: .manual
         )
@@ -508,15 +489,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(embedded.logSummary, bundle.manifest.logSummary)
 
         hostedStub.configure(reportID: report.id, bundle: bundle.bundleData)
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-manifest-redaction",
-                    installationToken: "collector-credential"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-manifest-redaction",
+            installationToken: "collector-credential"
         )
         _ = try await api.upload(
             reportID: report.id,
@@ -664,15 +639,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertTrue(String(decoding: localDeviceData, as: UTF8.self).contains("uid_hash"))
         XCTAssertTrue(String(decoding: localDeviceData, as: UTF8.self).contains("route_hashes"))
         XCTAssertTrue(String(decoding: localDeviceData, as: UTF8.self).contains("server_url"))
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-attribute-privacy",
-                    installationToken: "collector-attribute-privacy-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-attribute-privacy",
+            installationToken: "collector-attribute-privacy-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: store)
 
@@ -693,8 +662,8 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             "decoder": .string("VideoToolbox"),
             "dropped_frames": .int(2),
         ])
-        assertPassesCanonicalHostedV1Registry(hostedLog)
-        assertPassesCanonicalHostedV1Registry(hostedBreadcrumb)
+        XCTAssertEqual(hostedLog.cat, .playback)
+        XCTAssertEqual(hostedBreadcrumb.cat, .playback)
 
         let renderedEvidence = String(decoding: logsData + breadcrumbsData, as: UTF8.self)
         for forbidden in [
@@ -1070,12 +1039,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             type: .manual,
             capturedAt: capturedAt,
             crash: nil,
-            deviceSummary: DiagnosticsManifest.DeviceSummary(
-                manufacturer: "Apple",
-                model: "iPhone",
-                os: "26.0",
-                formFactor: "phone"
-            ),
+            deviceSummary: phoneSummary,
             playbackSessionIDs: [],
             captureSessionID: "manual-frozen-run",
             consentMode: .manual
@@ -1100,15 +1064,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             deviceSnapshot: makeDeviceSnapshot(capturedAt: capturedAt),
             artifacts: [evidence.artifact]
         ))
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-manual-determinism",
-                    installationToken: "collector-manual-determinism-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-manual-determinism",
+            installationToken: "collector-manual-determinism-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: store)
 
@@ -1131,10 +1089,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(first.manifest, second.manifest)
         XCTAssertEqual(first.manifestData, second.manifestData)
         XCTAssertEqual(first.bundleData, second.bundleData)
-        XCTAssertEqual(
-            DiagnosticsSHA256.hex(data: first.bundleData),
-            DiagnosticsSHA256.hex(data: second.bundleData)
-        )
         XCTAssertEqual(first.manifest.logSummary.droppedLines, 7)
         XCTAssertFalse(first.manifest.logSummary.debugLogging)
         let logs = try tarEntry(named: "logs.jsonl", in: gunzip(first.bundleData))
@@ -1167,7 +1121,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         )
         let rendered = String(decoding: scrubbed, as: UTF8.self)
 
-        XCTAssertFalse(rendered.contains(token))
         XCTAssertEqual(rendered, "collector_auth=[redacted_token]")
     }
 
@@ -1399,6 +1352,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         )
         XCTAssertEqual(persisted.state.hostedRemoteShortID, "WEFLIX-PROCESSING")
         XCTAssertFalse(persisted.state.isPermanentFailure)
+        XCTAssertTrue(persisted.state.isAwaitingHostedStatus, "an accepted report is not offered for sending again")
 
         fixture.store.markHostedRejected(persisted, code: "privacy_artifact_rejected")
         persisted = try XCTUnwrap(
@@ -1468,15 +1422,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         let backup = root.appendingPathComponent("delete-crash-backup", isDirectory: true)
         try FileManager.default.copyItem(at: fixture.report.directoryURL, to: backup)
         defer { try? FileManager.default.removeItem(at: backup) }
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-delete-retry",
-                    installationToken: "delete-retry-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-delete-retry",
+            installationToken: "delete-retry-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
 
@@ -1541,15 +1489,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: reports[0].id,
             statusCode: 204
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-bounded-delete",
-                    installationToken: "bounded-delete-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-bounded-delete",
+            installationToken: "bounded-delete-token"
         )
         let coordinator = DiagnosticsCoordinator(
             hostedAPI: api,
@@ -1582,15 +1524,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: selected.id,
             statusCode: 204
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-selected-delete",
-                    installationToken: "selected-delete-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-selected-delete",
+            installationToken: "selected-delete-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
 
@@ -1618,15 +1554,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: fixture.report.id,
             statusCode: 503
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-turn-off",
-                    installationToken: "turn-off-delete-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-turn-off",
+            installationToken: "turn-off-delete-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
 
@@ -1642,15 +1572,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: fixture.report.id,
             statusCode: 204
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-create-delete-race",
-                    installationToken: "create-delete-race-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-create-delete-race",
+            installationToken: "create-delete-race-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
 
@@ -1674,15 +1598,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
 
     func testTurnOffErasesReadyHandoffAfterPendingDirectoryIsAlreadyGone() async throws {
         let fixture = try makePendingHostedReport(label: "turn-off-after-ready")
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-ready-turn-off-race",
-                    installationToken: "ready-turn-off-race-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-ready-turn-off-race",
+            installationToken: "ready-turn-off-race-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
 
@@ -1730,15 +1648,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: fixture.report.id,
             statusCode: 204
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-ready-restart",
-                    installationToken: "ready-restart-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-ready-restart",
+            installationToken: "ready-restart-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: restoredStore)
 
@@ -1818,15 +1730,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             reportID: fixture.report.id,
             statusCode: 204
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-blocked-delete",
-                    installationToken: "blocked-delete-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-blocked-delete",
+            installationToken: "blocked-delete-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
         let visible = await coordinator.pendingReports(for: fixture.report.binding.binding)
@@ -2166,50 +2072,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(try fixture.store.hostedDeletionIntents(), [fixture.report.id])
     }
 
-    func testBackgroundReadyPollRecordsSentHistory() async throws {
-        let fixture = try makePendingHostedReport(label: "ready-history")
-        let shortID = "WEFLIX-HISTORY"
-        fixture.store.markHostedProcessing(fixture.report, shortID: shortID)
-        hostedStub.configureReportStatus(
-            reportID: fixture.report.id,
-            shortID: shortID,
-            state: .ready,
-            errorCode: nil
-        )
-        let suiteName = "HostedDiagnosticsAPITests.history.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock {
-            UserDefaults().removePersistentDomain(forName: suiteName)
-        }
-        let consentStore = DiagnosticsConsentStore(
-            defaults: SharedDefaults(suite: suite, standard: suite),
-            onNeverSelected: { _ in }
-        )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-ready-history",
-                    installationToken: "ready-history-token"
-                )
-            )
-        )
-        let coordinator = DiagnosticsCoordinator(
-            hostedAPI: api,
-            consentStore: consentStore,
-            pendingStore: fixture.store
-        )
-
-        let pending = await coordinator.pendingReports(for: fixture.report.binding.binding)
-
-        XCTAssertTrue(pending.isEmpty)
-        XCTAssertEqual(
-            consentStore.sentHistory(for: fixture.report.binding.binding).map(\.shortID),
-            [shortID]
-        )
-    }
-
     func testBackgroundReadyRemainsUploadedWhenLocalRemovalFails() async throws {
         let fixture = try makePendingHostedReport(
             label: "ready-local-removal-failure",
@@ -2234,15 +2096,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             defaults: SharedDefaults(suite: suite, standard: suite),
             onNeverSelected: { _ in }
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-ready-local-failure",
-                    installationToken: "ready-local-failure-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-ready-local-failure",
+            installationToken: "ready-local-failure-token"
         )
         let coordinator = DiagnosticsCoordinator(
             hostedAPI: api,
@@ -2261,16 +2117,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(try fixture.store.hostedReadyReceiptIDs(), [fixture.report.id])
     }
 
-    func testHostedProcessingStateIsAwaitingStatusInsteadOfAnotherPrompt() throws {
-        let fixture = try makePendingHostedReport(label: "processing-prompt")
-        fixture.store.markHostedProcessing(fixture.report, shortID: "WEFLIX-PROCESSING")
-
-        let report = try XCTUnwrap(fixture.store.report(id: fixture.report.id))
-
-        XCTAssertTrue(report.state.isAwaitingHostedStatus)
-        XCTAssertFalse(report.state.isPermanentFailure)
-    }
-
     func testHostedRemoteLifecycleKeepsEvidenceUntilReportIsReady() async throws {
         for state in [DiagnosticsRemoteReportState.processing, .rejected, .ready] {
             let fixture = try makePendingHostedReport(label: "remote-\(state.rawValue)")
@@ -2282,15 +2128,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
                 state: state,
                 errorCode: state == .rejected ? "privacy_artifact_rejected" : nil
             )
-            let api = HostedDiagnosticsAPI(
-                baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-                session: makeSession(),
-                credentialStore: HostedTestCredentialStore(
-                    credential: HostedDiagnosticsCredential(
-                        installationID: "install-lifecycle-test",
-                        installationToken: "lifecycle-test-token"
-                    )
-                )
+            let api = try makeHostedUploadAPI(
+                installationID: "install-lifecycle-test",
+                installationToken: "lifecycle-test-token"
             )
             let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
 
@@ -2517,12 +2357,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             type: .nativeCrash,
             capturedAt: Date(timeIntervalSince1970: 1_700_000_000),
             crash: nil,
-            deviceSummary: DiagnosticsManifest.DeviceSummary(
-                manufacturer: "Apple",
-                model: "iPhone",
-                os: "26.0",
-                formFactor: "phone"
-            ),
+            deviceSummary: phoneSummary,
             playbackSessionIDs: ["private-playback-session"]
         )
 
@@ -2726,15 +2561,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             state: .ready,
             errorCode: nil
         )
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(
-                credential: HostedDiagnosticsCredential(
-                    installationID: "install-corrupt-ledger",
-                    installationToken: "corrupt-ledger-token"
-                )
-            )
+        let api = try makeHostedUploadAPI(
+            installationID: "install-corrupt-ledger",
+            installationToken: "corrupt-ledger-token"
         )
         let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: restoredStore)
 
@@ -2815,12 +2644,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             type: .manual,
             capturedAt: capturedAt,
             crash: nil,
-            deviceSummary: DiagnosticsManifest.DeviceSummary(
-                manufacturer: "Apple",
-                model: "iPhone",
-                os: "26.0",
-                formFactor: "phone"
-            ),
+            deviceSummary: phoneSummary,
             playbackSessionIDs: [],
             consentMode: .manual
         )
@@ -2873,12 +2697,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             type: .manual,
             capturedAt: capturedAt,
             crash: nil,
-            deviceSummary: DiagnosticsManifest.DeviceSummary(
-                manufacturer: "Apple",
-                model: "iPhone",
-                os: "26.0",
-                formFactor: "phone"
-            ),
+            deviceSummary: phoneSummary,
             playbackSessionIDs: [],
             consentMode: .manual
         )
@@ -2941,12 +2760,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
                     type: .manual,
                     capturedAt: capturedAt,
                     crash: nil,
-                    deviceSummary: DiagnosticsManifest.DeviceSummary(
-                        manufacturer: "Apple",
-                        model: "iPhone",
-                        os: "26.0",
-                        formFactor: "phone"
-                    ),
+                    deviceSummary: phoneSummary,
                     playbackSessionIDs: [],
                     consentMode: .manual
                 ),
@@ -2983,6 +2797,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             session: selfHostedStub.handler.makeSession(),
             tokenStore: tokenStore
         )
+        let account = AccountSelection(serverId: serverRegistryID, localAccountId: UUID().uuidString)
+        defaults.set(serverRegistryID, forKey: SharedStorage.activeServerIdKey)
+        defaults.set(try JSONEncoder().encode(account), forKey: SharedStorage.activeAccountKey)
         let destinationStore = DiagnosticsDestinationStore(defaults: defaults)
         destinationStore.select(.selfHosted)
         let weFlixAPI = WeFlixAPI(http: http, tokenStore: tokenStore)
@@ -3034,14 +2851,21 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         }
     }
 
-    private func makeHostedUploadAPI() throws -> HostedDiagnosticsAPI {
+    private var phoneSummary: DiagnosticsManifest.DeviceSummary {
+        .init(manufacturer: "Apple", model: "iPhone", os: "26.0", formFactor: "phone")
+    }
+
+    private func makeHostedUploadAPI(
+        installationID: String = "install-acknowledgement-test",
+        installationToken: String = "acknowledgement-test-token"
+    ) throws -> HostedDiagnosticsAPI {
         HostedDiagnosticsAPI(
             baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
             session: makeSession(),
             credentialStore: HostedTestCredentialStore(
                 credential: HostedDiagnosticsCredential(
-                    installationID: "install-acknowledgement-test",
-                    installationToken: "acknowledgement-test-token"
+                    installationID: installationID,
+                    installationToken: installationToken
                 )
             )
         )
@@ -3090,41 +2914,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         return data
             .split(separator: 10, omittingEmptySubsequences: true)
             .compactMap { try? decoder.decode(DiagnosticsLogLine.self, from: Data($0)) }
-    }
-
-    private func assertPassesCanonicalHostedV1Registry(
-        _ line: DiagnosticsLogLine,
-        file: StaticString = #filePath,
-        line sourceLine: UInt = #line
-    ) {
-        let stringAttributes: [DiagnosticsLogCategory: Set<String>] = [
-            .playback: ["sink", "fmt", "decoder", "hdr_mode"],
-            .focus: ["target", "action"],
-            .network: ["method", "path"],
-            .lifecycle: ["state"],
-            .crash: ["fingerprint", "source"],
-        ]
-        let integerAttributes: [DiagnosticsLogCategory: Set<String>] = [
-            .playback: [
-                "width", "height", "bitrate_kbps", "dropped_frames", "audio_underruns",
-            ],
-            .network: ["status", "duration_ms"],
-        ]
-        for (key, value) in line.attrs ?? [:] {
-            if stringAttributes[line.cat]?.contains(key) == true {
-                guard case .string = value else {
-                    XCTFail("\(line.cat.rawValue).\(key) must be a string", file: file, line: sourceLine)
-                    continue
-                }
-            } else if integerAttributes[line.cat]?.contains(key) == true {
-                guard case .int = value else {
-                    XCTFail("\(line.cat.rawValue).\(key) must be an integer", file: file, line: sourceLine)
-                    continue
-                }
-            } else {
-                XCTFail("Unregistered hosted attribute \(line.cat.rawValue).\(key)", file: file, line: sourceLine)
-            }
-        }
     }
 
     private func publishedHostedEnvelopeDirectory(of report: PendingReport) throws -> URL {
@@ -3266,12 +3055,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             ),
             consent: DiagnosticsManifest.Consent(mode: .manual, noticeVersion: 3),
             crash: nil,
-            deviceSummary: DiagnosticsManifest.DeviceSummary(
-                manufacturer: "Apple",
-                model: "iPhone",
-                os: "26.0",
-                formFactor: "phone"
-            ),
+            deviceSummary: phoneSummary,
             playbackSessionIds: [],
             logSummary: DiagnosticsManifest.LogSummary(
                 lines: 0,

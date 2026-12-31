@@ -67,6 +67,7 @@ Thumbs.db
 docs/*
 !docs/tvos-focus.md
 !docs/mac-builder.md
+!docs/agent-automation.md
 !docs/i18n.md
 !docs/tvos-player/
 docs/tvos-player/*

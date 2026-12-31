@@ -50,15 +50,6 @@ final class AppLanguageMatchingTests: XCTestCase {
         XCTAssertNil(AppLanguage.match("is", shipped: withBokmal))
     }
 
-    func testRegionalTagsOfNewLanguagesMatchByLanguage() {
-        let more = shipped + ["it", "ru", "sv", "tr"]
-        XCTAssertEqual(AppLanguage.match("it-CH", shipped: more), "it")
-        XCTAssertEqual(AppLanguage.match("sv-FI", shipped: more), "sv")
-        XCTAssertEqual(AppLanguage.match("ru-UA", shipped: more), "ru")
-        XCTAssertEqual(AppLanguage.match("tr-TR", shipped: more), "tr")
-        XCTAssertEqual(AppLanguage.match("pt-PT", shipped: more), "pt-BR")
-    }
-
     /// D26: the device's region, calendar and hour cycle stay the user's,
     /// as the system shows them once `AppleLanguages` holds the language.
     func testLocaleKeepsTheDeviceRegionAndHourCycle() {
@@ -174,7 +165,7 @@ final class AppLanguageReconcilerTests: XCTestCase {
 
     /// A value the user set in system settings after WeFlix's is never overwritten
     /// by a restore, and becomes the one to come back to.
-    func testSystemChangeAfterSiloIsKept() {
+    func testSystemChangeAfterWeFlixIsKept() {
         XCTAssertEqual(
             R.reconcile(current: ["fr"], override: nil, ledger: Ledger(applied: "es", baseline: nil)),
             R.Decision(write: nil, ledger: nil)
@@ -185,7 +176,7 @@ final class AppLanguageReconcilerTests: XCTestCase {
         )
     }
 
-    func testSystemChoiceIsOnlyAChangeAfterSiloApplied() {
+    func testSystemChoiceIsOnlyAChangeAfterWeFlixApplied() {
         let shipped = ["en", "es", "fr"]
         XCTAssertNil(R.systemChoice(current: ["fr"], ledger: nil, shipped: shipped))
         XCTAssertNil(R.systemChoice(current: ["es"], ledger: Ledger(applied: "es", baseline: nil), shipped: shipped))
@@ -641,7 +632,7 @@ private final class FakeAppLanguageSystem: AppLanguageSystem {
 /// Stores values the way the server resolves them: this device's row, then
 /// the profile's, then the default `null`.
 @MainActor
-private final class FakeAppLanguageTransport: TitleArtTransport, @unchecked Sendable {
+private final class FakeAppLanguageTransport: ScopedSettingTransport, @unchecked Sendable {
     enum Call: Equatable {
         case put(SettingScope, String, SettingJSONValue)
         case delete(SettingScope, String)

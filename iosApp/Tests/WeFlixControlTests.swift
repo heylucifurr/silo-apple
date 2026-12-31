@@ -3,6 +3,47 @@ import XCTest
 @testable import WeFlix
 
 final class WeFlixControlTests: XCTestCase {
+    func testGenericAppleTVUsesBonjourNameAndTracksRenames() throws {
+        let type = WeFlixControlProtocol.serviceType
+        func target(_ instance: String) throws -> WeFlixControlTarget {
+            try XCTUnwrap(WeFlixControlBrowser.makeTarget(
+                txt: ["id": "tv", "name": "Apple TV", "server": "home"],
+                endpoint: .service(name: instance, type: type, domain: "local.", interface: nil),
+                serviceType: type
+            ))
+        }
+        let den = try target("Den")
+        XCTAssertEqual(den.name, "Apple TV")
+        XCTAssertEqual(den.pickerTitle, "Den")
+        XCTAssertEqual(den.deviceLabel, "Apple TV")
+        let renamed = try target("Bedroom")
+        XCTAssertEqual(den.id, renamed.id)
+        XCTAssertNotEqual(den, renamed)
+        let generic = try target("Apple TV")
+        XCTAssertEqual(generic.name, "Apple TV")
+        XCTAssertNil(generic.deviceLabel)
+    }
+
+    func testDuplicateTVNamesGetDistinctShortSuffixes() {
+        let targets = ["a1234", "b1234", "c5678"].map {
+            WeFlixControlTarget(id: $0, name: "Den", endpoint: .hostPort(host: "localhost", port: 1234),
+                              serverId: "home", serverName: nil, protocolVersion: 2)
+        }
+        XCTAssertNil(targets[0].distinguishingSuffix(in: [targets[0]]))
+        XCTAssertEqual(targets.compactMap { $0.distinguishingSuffix(in: targets) }, ["a1234", "b1234", "5678"])
+    }
+
+    func testNamedTVKeepsFriendlyNameOverOpaqueServiceInstance() throws {
+        let type = WeFlixControlProtocol.serviceType
+        let target = try XCTUnwrap(WeFlixControlBrowser.makeTarget(
+            txt: ["name": "Den TV", "server": "home"],
+            endpoint: .service(name: "WeFlixCast-12345678", type: type, domain: "local.", interface: nil),
+            serviceType: type
+        ))
+        XCTAssertEqual(target.pickerTitle, "Den TV")
+        XCTAssertNil(target.deviceLabel)
+    }
+
     private func roundTrip(_ message: WeFlixControlMessage) throws -> WeFlixControlMessage {
         let data = try JSONEncoder().encode(message)
         return try JSONDecoder().decode(WeFlixControlMessage.self, from: data)
@@ -13,56 +54,10 @@ final class WeFlixControlTests: XCTestCase {
         XCTAssertEqual(try roundTrip(.pong), .pong)
     }
 
-    func testVolumeMuteNextCommandsRoundTrip() throws {
-        let setVol = WeFlixControlCommand.setVolume(0.4)
-        XCTAssertEqual(try roundTrip(.control(setVol)), .control(setVol))
-        let mute = WeFlixControlCommand.setMuted(true)
-        XCTAssertEqual(try roundTrip(.control(mute)), .control(mute))
-        XCTAssertEqual(try roundTrip(.control(.playNext)), .control(.playNext))
-    }
-
     func testProtocolNegotiatesHighestCommonVersion() {
         XCTAssertEqual(WeFlixControlProtocol.negotiatedVersion(with: [1]), 1)
         XCTAssertEqual(WeFlixControlProtocol.negotiatedVersion(with: [1, 2]), 2)
         XCTAssertNil(WeFlixControlProtocol.negotiatedVersion(with: [3]))
-    }
-
-    func testRemoteIdentityHandoffMessagesRoundTrip() throws {
-        let offer = WeFlixControlHandoffOffer(
-            requestId: "request-1",
-            serverId: "server-1",
-            serverURL: "https://silo.example",
-            serverName: "Home",
-            profileId: "profile-1",
-            profileName: "Alex"
-        )
-        let challenge = WeFlixControlHandoffChallenge(
-            requestId: "request-1",
-            userCode: "ABCD-EFGH",
-            matchCode: "WXYZ",
-            expiresAt: "2026-07-09T20:00:00Z"
-        )
-        let ready = WeFlixControlHandoffReady(
-            requestId: "request-1",
-            serverId: "server-1",
-            profileId: "profile-1",
-            sessionExpiresAt: "2026-07-10T20:00:00Z",
-            reused: false
-        )
-        let cancel = WeFlixControlHandoffCancel(
-            requestId: "request-1",
-            reason: "denied",
-            message: "The handoff was denied."
-        )
-        let approved = WeFlixControlHandoffApproved(requestId: "request-1")
-
-        XCTAssertEqual(try roundTrip(.handoffOffer(offer)), .handoffOffer(offer))
-        XCTAssertEqual(try roundTrip(.handoffChallenge(challenge)), .handoffChallenge(challenge))
-        XCTAssertEqual(try roundTrip(.handoffReady(ready)), .handoffReady(ready))
-        XCTAssertEqual(try roundTrip(.handoffCancel(cancel)), .handoffCancel(cancel))
-        XCTAssertEqual(try roundTrip(.handoffApproved(approved)), .handoffApproved(approved))
-        XCTAssertTrue(WeFlixControlFeature.receiverFeatures.contains(WeFlixControlFeature.handoffApproved))
-        XCTAssertTrue(WeFlixControlFeature.phoneFeatures.contains(WeFlixControlFeature.handoffApproved))
     }
 
     /// The phone approves only the request the TV challenged with: same
@@ -163,6 +158,35 @@ final class WeFlixControlTests: XCTestCase {
 }
 
 extension WeFlixControlTests {
+    @MainActor func testSeekAndPauseDoNotFollowTheNextTitleOrReload() {
+        let clock = RemotePlaybackClock()
+        let start = Date(timeIntervalSince1970: 1000)
+        clock.ingest(.fixture(currentTime: 15, duration: 1800, sessionId: "first"), asOf: start)
+        for (content, session) in [("next", "second"), ("next", "reload")] {
+            clock.setOptimisticTime(900, asOf: start)
+            clock.setOptimisticPlaying(false, asOf: start)
+            let received = start.addingTimeInterval(0.07)
+            clock.ingest(.fixture(currentTime: 1, duration: 1800, contentId: content, sessionId: session), asOf: received)
+            XCTAssertEqual(clock.displayTime(asOf: received), 1)
+            XCTAssertTrue(clock.isPlaying(asOf: received))
+        }
+    }
+
+    @MainActor func testRejectedPauseAndSeekRestoreTheTVClockAtItsPlaybackSpeed() {
+        let clock = RemotePlaybackClock()
+        let start = Date(timeIntervalSince1970: 1000)
+        clock.ingest(.fixture(currentTime: 10, playbackSpeed: 1.5), asOf: start)
+        clock.setOptimisticPlaying(false, asOf: start.addingTimeInterval(1))
+        let rejected = start.addingTimeInterval(3)
+        clock.reject(.pause, asOf: rejected)
+        XCTAssertEqual(clock.displayTime(asOf: rejected), 14.5)
+        clock.setOptimisticTime(70, asOf: rejected)
+        clock.ingest(.fixture(isPlaying: false, currentTime: 19), asOf: start.addingTimeInterval(4))
+        let later = start.addingTimeInterval(6)
+        clock.reject(.seek, asOf: later)
+        XCTAssertEqual(clock.displayTime(asOf: later), 19)
+    }
+
     @MainActor func testClockInterpolatesWhilePlaying() {
         let clock = RemotePlaybackClock()
         let t0 = Date(timeIntervalSince1970: 1000)
@@ -246,9 +270,9 @@ extension WeFlixControlTests {
 
 private extension WeFlixControlPlaybackState {
     static func fixture(isPlaying: Bool = true, currentTime: Double = 0, duration: Double = 100,
-                        playbackSpeed: Double = 1.0) -> WeFlixControlPlaybackState {
+                        playbackSpeed: Double = 1.0, contentId: String = "c", sessionId: String? = nil) -> WeFlixControlPlaybackState {
         WeFlixControlPlaybackState(
-            contentId: "c", sessionId: nil, title: "T", subtitle: nil,
+            contentId: contentId, sessionId: sessionId, title: "T", subtitle: nil,
             isPlaying: isPlaying, isLoading: false, isBuffering: false,
             currentTime: currentTime, duration: duration,
             audioTracks: [], subtitleTracks: [],
@@ -394,6 +418,34 @@ final class WeFlixControlPhoneMultiControllerTests: XCTestCase {
         }
     }
 
+    @MainActor func testEndedHandoffRejectsALateReadyWithoutWaitingForTimeout() async {
+        let handshake = WeFlixControlHandshake()
+        handshake.beginHandoff(requestId: "old")
+        handshake.endHandoff()
+        handshake.receive(.handoffReady(WeFlixControlHandoffReady(
+            requestId: "old", serverId: "s", profileId: "p", sessionExpiresAt: "later", reused: true
+        )))
+        do {
+            _ = try await handshake.ready(for: "old", within: .zero)
+            XCTFail("a stopped offer cannot become ready")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
+    @MainActor func testEmptyRefusalUsesLocalizedCancellation() async {
+        let handshake = WeFlixControlHandshake()
+        handshake.beginHandoff(requestId: "offer")
+        handshake.receive(.handoffCancel(.init(requestId: "offer", reason: "declined", message: "  ")))
+        do {
+            _ = try await handshake.firstReply(to: "offer", within: .zero)
+            XCTFail("expected a cancellation")
+        } catch {
+            XCTAssertEqual(error as? WeFlixControlHandoffError,
+                           .cancelled(AppLanguage.string(.castRemoteErrorSetupCancelled)))
+        }
+    }
+
     @MainActor func testOtherRefusalsStayPlainCancellations() async {
         let handshake = WeFlixControlHandshake()
         handshake.beginHandoff(requestId: "r1")
@@ -414,6 +466,75 @@ final class WeFlixControlPhoneMultiControllerTests: XCTestCase {
     )
 
     // MARK: - Pending launch transition reconciliation
+
+    func testSameTitleRestartCanCompleteOnNewSessionBeforeLoadingTick() {
+        var launch = WeFlixControlPendingLaunch(contentId: "c", isSwitching: true,
+                                              replacingContentId: "c", phase: .starting)
+        launch.replacingSessionId = "outgoing"
+        XCTAssertNotNil(WeFlixControlLaunchTransition.reconcile(launch, with: .fixture(sessionId: "outgoing")))
+        XCTAssertNil(WeFlixControlLaunchTransition.reconcile(launch, with: .fixture(sessionId: "replacement")))
+    }
+
+    func testLateReceiptsAndOldRevisionsCannotUndoNewerInput() throws {
+        var tracker = WeFlixControlCommandTracker()
+        var play = WeFlixControlCommand.play
+        var pause = WeFlixControlCommand.pause
+        tracker.tag(&play, session: "first")
+        tracker.tag(&pause, session: "first")
+        XCTAssertNil(tracker.take(try XCTUnwrap(play.commandId)))
+        XCTAssertEqual(tracker.take(try XCTUnwrap(pause.commandId))?.name, .pause)
+        XCTAssertNil(tracker.take(try XCTUnwrap(pause.commandId)))
+        XCTAssertTrue(tracker.accept(revision: 8))
+        XCTAssertFalse(tracker.accept(revision: 7))
+        tracker.resetPlayback()
+        XCTAssertFalse(tracker.accept(revision: 8))
+        XCTAssertTrue(tracker.accept(revision: 9))
+        XCTAssertTrue(tracker.accept(revision: nil))
+    }
+
+    func testContextReceiptsRemainIndependentWhileNextStarts() throws {
+        var tracker = WeFlixControlCommandTracker()
+        var skip = WeFlixControlCommand(name: .contextAction, value: "intro")
+        var keep = WeFlixControlCommand(name: .contextAction, value: "keep")
+        var next = WeFlixControlCommand.playNext
+        let offers = [WeFlixControlContextAction(id: "intro", name: "skip_intro"),
+                      WeFlixControlContextAction(id: "keep", name: "keep_watching")]
+        _ = tracker.reconcile(offers)
+        XCTAssertTrue(tracker.consume(action: "intro"))
+        tracker.tag(&skip, session: "s")
+        XCTAssertTrue(tracker.consume(action: "keep"))
+        tracker.tag(&keep, session: "s")
+        let launch = UUID()
+        tracker.tag(&next, session: "s", launchId: launch)
+        let rejected = try XCTUnwrap(tracker.take(try XCTUnwrap(skip.commandId), accepted: false))
+        XCTAssertNil(rejected.launchId)
+        XCTAssertEqual(tracker.availableActions, [offers[0]])
+        XCTAssertEqual(tracker.take(try XCTUnwrap(keep.commandId))?.name, .contextAction)
+        XCTAssertEqual(tracker.take(try XCTUnwrap(next.commandId))?.launchId, launch)
+    }
+
+    /// The remote draws a button for each, whatever a TV sends.
+    func testAStateWithAThousandActionsLeavesOneOfEachKnownAction() {
+        var tracker = WeFlixControlCommandTracker()
+        let real = [WeFlixControlContextAction(id: "next", name: "play_next", remainingSeconds: 9),
+                    WeFlixControlContextAction(id: "keep", name: "keep_watching")]
+        XCTAssertEqual(tracker.reconcile(real), real)
+        let known = ["skip_intro", "skip_recap", "skip_credits", "keep_watching", "play_next"]
+        let flood = (0..<1_000).map { WeFlixControlContextAction(id: String($0), name: (known + ["unknown"])[$0 % 6]) }
+        XCTAssertEqual(tracker.reconcile(flood)?.map(\.name), known)
+        let sameId = known.map { WeFlixControlContextAction(id: "same", name: $0) }
+        XCTAssertEqual(tracker.reconcile(sameId), [sameId[0]])
+    }
+
+    func testConsumedPillStaysHiddenThroughQueuedCountdownTicks() {
+        var tracker = WeFlixControlCommandTracker()
+        XCTAssertTrue(tracker.consume(action: "skip"))
+        XCTAssertFalse(tracker.consume(action: "skip"))
+        let tick = [WeFlixControlContextAction(id: "skip", name: "skip_intro", remainingSeconds: 3)]
+        XCTAssertEqual(tracker.reconcile(tick), [])
+        let next = [WeFlixControlContextAction(id: "next", name: "play_next")]
+        XCTAssertEqual(tracker.reconcile(next), next)
+    }
 
     func testLaunchTransitionHoldsBeforeStartingAndIgnoresOutgoingTitleFrames() {
         let stateA = WeFlixControlPlaybackState(
@@ -595,6 +716,346 @@ final class WeFlixControlPhoneMultiControllerTests: XCTestCase {
         )
         XCTAssertFalse(movieSlot.hidesSpoiler(with: hideSpoilers))
     }
+
+    private func remoteSelection(
+        _ seed: WeFlixControlPendingLaunch.MetadataSeed
+    ) -> WeFlixControlRemoteArtworkSelection {
+        .resolve(
+            pending: nil,
+            resolvedPoster: seed.posterSlot,
+            resolvedBackdrop: seed.backdropSlot,
+            resolvedTilePoster: seed.tilePosterSlot,
+            resolvedAspectRatio: seed.posterAspectRatio,
+            resolvedMatchesContent: true
+        )
+    }
+
+    func testRemoteForegroundPrefersSeriesPosterForEpisodesAndPosterForMovies() throws {
+        let hideSpoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
+        let decoder = HTTPClient.makeJSONDecoder()
+
+        let episodeWithBackdropJSON = #"""
+            {
+                "content_id": "ep-10",
+                "type": "episode",
+                "title": "My Wonderful Life",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "series_title": "Scrubs (2026)",
+                "season_number": 2,
+                "episode_number": 10,
+                "poster_url": "https://img.example/ep10-still.jpg",
+                "poster_is_episode_still": true,
+                "backdrop_url": "https://img.example/scrubs-backdrop.jpg",
+                "backdrop_is_episode_still": false,
+                "series_poster_url": "https://img.example/scrubs-poster.jpg"
+            }
+            """#
+        let episodeDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(episodeWithBackdropJSON.utf8))
+        )
+        let episodeSeed = WeFlixControlPendingLaunch.MetadataSeed.from(episodeDetail)
+        let episodeForeground = remoteSelection(episodeSeed).foreground
+        XCTAssertEqual(episodeForeground?.url, "https://img.example/scrubs-poster.jpg")
+        XCTAssertEqual(episodeForeground?.hidesSpoiler(with: hideSpoilers), false)
+        XCTAssertEqual(remoteSelection(episodeSeed).foregroundAspectRatio, 2.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(remoteSelection(episodeSeed).background?.url, "https://img.example/scrubs-backdrop.jpg")
+
+        // When an episode has no backdrop anywhere, fall back to its still with spoiler protection.
+        let stillOnlyJSON = #"""
+            {
+                "content_id": "ep-11",
+                "type": "episode",
+                "title": "Still Only",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "poster_url": "https://img.example/ep11-still.jpg",
+                "poster_is_episode_still": true
+            }
+            """#
+        let stillOnlyDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(stillOnlyJSON.utf8))
+        )
+        let stillOnlySeed = WeFlixControlPendingLaunch.MetadataSeed.from(stillOnlyDetail)
+        let stillOnlyForeground = remoteSelection(stillOnlySeed).foreground
+        XCTAssertEqual(stillOnlyForeground?.url, "https://img.example/ep11-still.jpg")
+        XCTAssertEqual(stillOnlyForeground?.hidesSpoiler(with: hideSpoilers), true)
+
+        // When `backdrop_url` is itself an episode still, prefer `series_backdrop_url` (or parent series backdrop).
+        let stillBackdropJSON = #"""
+            {
+                "content_id": "ep-12",
+                "type": "episode",
+                "title": "Legacy Still Backdrop",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "poster_url": "https://img.example/ep12-still.jpg",
+                "poster_is_episode_still": true,
+                "backdrop_url": "https://img.example/ep12-still.jpg",
+                "backdrop_is_episode_still": true,
+                "series_backdrop_url": "https://img.example/series-backdrop.jpg"
+            }
+            """#
+        let stillBackdropDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(stillBackdropJSON.utf8))
+        )
+        let stillBackdropSeed = WeFlixControlPendingLaunch.MetadataSeed.from(stillBackdropDetail)
+        XCTAssertEqual(stillBackdropSeed.backdropSlot?.url, "https://img.example/series-backdrop.jpg")
+        XCTAssertEqual(stillBackdropSeed.backdropSlot?.hidesSpoiler(with: hideSpoilers), false)
+
+        // A parent series backdrop supplied out-of-band also promotes an episode's backdrop and 16:9 ratio.
+        let parentFallbackJSON = #"""
+            {
+                "content_id": "ep-13",
+                "type": "episode",
+                "title": "Parent Backdrop Only",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": []
+            }
+            """#
+        let parentFallbackDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(parentFallbackJSON.utf8))
+        )
+        let parentFallbackSeed = WeFlixControlPendingLaunch.MetadataSeed.from(
+            parentFallbackDetail,
+            seriesBackdropURL: "https://img.example/parent-series-backdrop.jpg"
+        )
+        XCTAssertEqual(parentFallbackSeed.backdropSlot?.url, "https://img.example/parent-series-backdrop.jpg")
+        XCTAssertEqual(parentFallbackSeed.posterAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+        XCTAssertEqual(
+            remoteSelection(parentFallbackSeed).foreground?.url,
+            "https://img.example/parent-series-backdrop.jpg"
+        )
+
+        // Movies keep their 2:3 poster in the foreground and fall back to backdrop only when poster is absent.
+        let movieJSON = #"""
+            {
+                "content_id": "mov-1",
+                "type": "movie",
+                "title": "The Movie",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "poster_url": "https://img.example/movie-poster.jpg",
+                "backdrop_url": "https://img.example/movie-backdrop.jpg"
+            }
+            """#
+        let movieDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(movieJSON.utf8))
+        )
+        let movieSeed = WeFlixControlPendingLaunch.MetadataSeed.from(movieDetail)
+        XCTAssertEqual(
+            remoteSelection(movieSeed).foreground?.url,
+            "https://img.example/movie-poster.jpg"
+        )
+        XCTAssertEqual(movieSeed.posterAspectRatio, 2.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(
+            WeFlixControlRemoteArtworkSelection.resolve(
+                pending: nil, resolvedPoster: nil, resolvedBackdrop: movieSeed.backdropSlot,
+                resolvedTilePoster: nil, resolvedAspectRatio: 16.0 / 9.0, resolvedMatchesContent: true
+            ).foreground?.url,
+            "https://img.example/movie-backdrop.jpg"
+        )
+    }
+
+    /// When a pending launch has no artwork of its own (defaulting to a 2:3
+    /// ratio) and the artwork resolver asynchronously loads a 16:9 parent
+    /// series backdrop, the foreground aspect ratio must come from the resolver
+    /// that supplied the selected image rather than the stale pending fallback.
+    func testRemoteArtworkSelectionUsesAspectRatioFromWinningSource() {
+        let pendingEpisodeWithoutArt = WeFlixControlPendingLaunch(
+            contentId: "ep-no-art",
+            posterSlot: nil,
+            backdropSlot: nil,
+            posterAspectRatio: 2.0 / 3.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let seriesBackdrop = WeFlixControlArtworkSlot(
+            url: "https://img.example/series-backdrop.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let upgradedEpisode = WeFlixControlRemoteArtworkSelection.resolve(
+            pending: pendingEpisodeWithoutArt,
+            resolvedPoster: nil,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedTilePoster: nil,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
+        // When a pending episode only carries an episode still and the resolver
+        // finishes fetching the series backdrop for the same content, prefer the
+        // series backdrop immediately instead of letting the still mask it.
+        let episodeStill = WeFlixControlArtworkSlot(
+            url: "https://img.example/episode-still.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: true
+        )
+        let pendingEpisodeWithStill = WeFlixControlPendingLaunch(
+            contentId: "ep-still",
+            posterSlot: episodeStill,
+            backdropSlot: episodeStill,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedStillEpisode = WeFlixControlRemoteArtworkSelection.resolve(
+            pending: pendingEpisodeWithStill,
+            resolvedPoster: episodeStill,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedTilePoster: nil,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedStillEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedStillEpisode.background?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedStillEpisode.foreground?.isEpisodeStill, false)
+        XCTAssertEqual(upgradedStillEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
+        // The series poster replaces the pending still once it resolves, but
+        // only for the title on screen.
+        let seriesPoster = WeFlixControlArtworkSlot(
+            url: "https://img.example/series-poster.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        for matches in [true, false] {
+            let selection = WeFlixControlRemoteArtworkSelection.resolve(
+                pending: pendingEpisodeWithStill,
+                resolvedPoster: episodeStill,
+                resolvedBackdrop: seriesBackdrop,
+                resolvedTilePoster: seriesPoster,
+                resolvedAspectRatio: 16.0 / 9.0,
+                resolvedMatchesContent: matches
+            )
+            XCTAssertEqual(selection.foreground?.url, matches ? seriesPoster.url : episodeStill.url)
+            XCTAssertEqual(selection.foregroundAspectRatio, matches ? 2.0 / 3.0 : 16.0 / 9.0, accuracy: 0.001)
+        }
+
+        // Unknown provenance (isEpisodeStill == nil) on a pending episode
+        // backdrop also upgrades once a non-still series backdrop resolves.
+        let unknownProvenanceEpisode = WeFlixControlArtworkSlot(
+            url: "https://img.example/episode-unknown.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: nil
+        )
+        let pendingUnknownEpisode = WeFlixControlPendingLaunch(
+            contentId: "ep-unknown",
+            posterSlot: unknownProvenanceEpisode,
+            backdropSlot: unknownProvenanceEpisode,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedUnknownEpisode = WeFlixControlRemoteArtworkSelection.resolve(
+            pending: pendingUnknownEpisode,
+            resolvedPoster: unknownProvenanceEpisode,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedTilePoster: nil,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedUnknownEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedUnknownEpisode.background?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedUnknownEpisode.foreground?.isEpisodeStill, false)
+
+        // When a pending movie only has a 16:9 backdrop and the resolver supplies
+        // the 2:3 movie poster, the poster wins and uses the resolver's 2:3 ratio.
+        let movieBackdrop = WeFlixControlArtworkSlot(
+            url: "https://img.example/movie-backdrop.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let moviePoster = WeFlixControlArtworkSlot(
+            url: "https://img.example/movie-poster.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let pendingMovieBackdropOnly = WeFlixControlPendingLaunch(
+            contentId: "mov-backdrop",
+            posterSlot: nil,
+            backdropSlot: movieBackdrop,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedMovie = WeFlixControlRemoteArtworkSelection.resolve(
+            pending: pendingMovieBackdropOnly,
+            resolvedPoster: moviePoster,
+            resolvedBackdrop: movieBackdrop,
+            resolvedTilePoster: nil,
+            resolvedAspectRatio: 2.0 / 3.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedMovie.foreground?.url, moviePoster.url)
+        XCTAssertEqual(upgradedMovie.foregroundAspectRatio, 2.0 / 3.0, accuracy: 0.001)
+
+        // When pending itself supplies a 1:1 audiobook cover while the resolver
+        // hasn't caught up, keep pending's 1:1 ratio.
+        let audiobookCover = WeFlixControlArtworkSlot(
+            url: "https://img.example/book-cover.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let pendingBook = WeFlixControlPendingLaunch(
+            contentId: "book-1",
+            posterSlot: audiobookCover,
+            backdropSlot: nil,
+            posterAspectRatio: 1.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .preparing
+        )
+        let selectedBook = WeFlixControlRemoteArtworkSelection.resolve(
+            pending: pendingBook,
+            resolvedPoster: nil,
+            resolvedBackdrop: nil,
+            resolvedTilePoster: nil,
+            resolvedAspectRatio: 2.0 / 3.0,
+            resolvedMatchesContent: false
+        )
+        XCTAssertEqual(selectedBook.foreground?.url, audiobookCover.url)
+        XCTAssertEqual(selectedBook.foregroundAspectRatio, 1.0, accuracy: 0.001)
+    }
 }
 
 /// Finding and dialing a Roku (silo-roku `docs/silocontrol.md` sections 4.4,
@@ -645,6 +1106,28 @@ final class WeFlixControlRokuTargetTests: XCTestCase {
         XCTAssertEqual(merged.last?.transport, .tls, "a device listed under both types keeps TLS")
     }
 
+    func testTheRemoteFollowsAMoveOnlyToTheOneTVThatCanBeItsDestination() {
+        func target(_ id: String, _ name: String = "Apple TV", playing: Bool = true,
+                    _ transport: WeFlixControlTransport = .tls) -> WeFlixControlTarget {
+            WeFlixControlTarget(id: id, name: name, endpoint: endpoint, serverId: "s", serverName: nil,
+                protocolVersion: 2, isPlaying: playing, transport: transport)
+        }
+        func moved(_ name: String = "Apple TV", platform: String = "tvos") -> WeFlixRemoteDevice {
+            WeFlixRemoteDevice(id: "opaque", name: name, platform: platform, sessionId: "new", contentId: "movie", fileId: "42",
+                             position: 0, paused: false, groupId: nil, leader: nil)
+        }
+        func match(_ device: WeFlixRemoteDevice, _ targets: WeFlixControlTarget...) -> String? {
+            WeFlixControlBrowser.match(device, in: targets, leaving: "source")?.id
+        }
+        // Three TVs share the name every Apple TV reports. Only one plays.
+        XCTAssertEqual(match(moved(), target("source"), target("b"), target("c", playing: false)), "b")
+        XCTAssertNil(match(moved(), target("source"), target("b"), target("c")), "either could be it")
+        XCTAssertNil(match(moved(), target("source"), target("c", playing: false)), "the destination is not listed yet")
+        XCTAssertNil(match(moved("Den"), target("b")))
+        XCTAssertNil(match(moved("Den", platform: "roku"), target("b", "Den")))
+        XCTAssertEqual(match(moved("Den", platform: "roku"), target("b", "Den"), target("r", "Den", .plain)), "r")
+    }
+
     func testReadsAPlainPairingLink() throws {
         let link = try XCTUnwrap(WeFlixControlPairingLink(url: URL(string:
             "weflix://cast?v=2&host=192.168.1.20&port=52817&id=roku-1&name=Den%20Roku&server=c2VydmVy&security=plain&future=1")!))
@@ -692,7 +1175,7 @@ final class WeFlixControlRokuTargetTests: XCTestCase {
           "audio_tracks": [{ "index": 1, "codec": "aac" }, { "index": 2, "codec": "ac3" }],
           "subtitle_tracks": [
             { "index": 3, "codec": "subrip", "language": "eng" },
-            { "codec": "srt", "language": "fra", "external": true, "external_path": "movie.fr.srt" },
+            { "index": 6, "codec": "srt", "language": "fra", "external": true, "external_path": "movie.fr.srt" },
             { "index": 5, "codec": "ass", "language": "spa" }
           ]
         }
@@ -708,6 +1191,7 @@ final class WeFlixControlRokuTargetTests: XCTestCase {
         XCTAssertEqual(converted.resumePosition, 42)
         XCTAssertEqual(converted.pinsVersion, true)
         XCTAssertEqual(WeFlixControlRokuLaunch.playback(launch(subtitle: 3), version: version).subtitleTrackIndex, 1)
+        XCTAssertEqual(WeFlixControlRokuLaunch.playback(launch(subtitle: 6), version: version).subtitleTrackIndex, 0, "an external one")
         XCTAssertEqual(WeFlixControlRokuLaunch.playback(launch(subtitle: -1), version: version).subtitleTrackIndex, -1, "off")
         XCTAssertNil(WeFlixControlRokuLaunch.playback(launch(subtitle: nil), version: version).subtitleTrackIndex)
         XCTAssertNil(WeFlixControlRokuLaunch.playback(launch(subtitle: 9), version: version).subtitleTrackIndex,

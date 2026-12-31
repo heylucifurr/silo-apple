@@ -93,7 +93,7 @@ final class RemotePlaybackIdentityManager {
             case .invalidOffer:
                 return "The phone sent an invalid server or profile."
             case .unsupportedServer:
-                return "Update the phone's Silo server to use profile handoff."
+                return "Update the phone's weflix server to use profile handoff."
             case .denied:
                 return "Profile handoff was denied."
             case .expired:
@@ -104,7 +104,7 @@ final class RemotePlaybackIdentityManager {
                 if let help { return help }
                 return "This Apple TV can't reach \(serverName ?? "the phone's server")."
             case .identityMismatch:
-                return "The address the phone offered belongs to a different Silo server."
+                return "The address the phone offered belongs to a different weflix server."
             }
         }
     }
@@ -339,9 +339,13 @@ final class RemotePlaybackIdentityManager {
         }
         // The phone's address was unreachable: name the provider behind it
         // when the deployment lists it, so the help says what to set up.
-        let help = offer.serverEndpoints?
-            .first { $0.kind == .provider && $0.url == offeredURL }?
-            .unreachableHelp(serverName: offer.serverName ?? "the phone's server")
+        // The phone shows this text, so it stays English like every other
+        // handoff error.
+        let help = AppLanguage.inEnglish {
+            offer.serverEndpoints?
+                .first { $0.kind == .provider && $0.url == offeredURL }?
+                .unreachableHelp(serverName: offer.serverName ?? "the phone's server")
+        }
         throw HandoffError.serverUnreachable(serverName: offer.serverName, help: help)
     }
 

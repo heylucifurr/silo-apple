@@ -46,7 +46,7 @@ struct TVDetailFactsSection: View {
                         Text(overview)
                             .font(.system(size: 24, weight: .regular))
                             .lineSpacing(6)
-                            .foregroundColor(.siloOnSurface.opacity(0.88))
+                            .foregroundColor(.weFlixOnSurface.opacity(0.88))
                             .opacity(overviewStatus == .translating ? 0.5 : 1)
                         if let overviewStatus {
                             DescriptionTranslationStatusLabel(status: overviewStatus, fontSize: 20)

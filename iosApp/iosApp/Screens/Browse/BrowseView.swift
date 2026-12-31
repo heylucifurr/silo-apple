@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// Browse/catalog screen with grid display and filters — Plezy style.
+#if !os(tvOS)
+/// Browse catalog and filters for iPhone, iPad, and Mac.
 struct BrowseView: View {
     let libraryId: Int?
-    var title: LocalizedStringResource? = .libraryBrowse
-    var showsSearchShortcut = true
     var libraryType: String? = nil
     var mediaScope: LibraryVideoScope? = nil
 
@@ -28,24 +27,10 @@ struct BrowseView: View {
     @State private var jumpedLetter = JumpedLetter()
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
-    #if os(iOS)
-    @Environment(\.statusColumn) private var statusColumn
-    #endif
-    @Environment(\.libraryPageFilteredCount) private var reportFilteredCount
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
+    @Environment(\.libraryPageFilteredCount) private var filteredCount
 
-    @ViewBuilder
     var body: some View {
-        if let title {
-            rootContent
-                .navigationTitle(Text(title))
-                .weFlixNavigationTitleDisplayMode(.large)
-        } else {
-            rootContent
-        }
-    }
-
-    private var rootContent: some View {
         Group {
             if viewModel.items.isEmpty, let error = viewModel.error {
                 ErrorView(state: error, onRetry: { Task { await viewModel.loadItems(reset: true) } })
@@ -53,7 +38,7 @@ struct BrowseView: View {
                 emptyContent
             } else {
                 // While the first page loads the grid draws placeholders under
-                // the search and sort controls.
+                // the sort controls.
                 scrollContent
             }
         }
@@ -102,15 +87,20 @@ struct BrowseView: View {
         }
         .refreshable {
             await viewModel.refresh()
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The iPhone Libraries tab keeps this page alive under its others
         // and asks for a reload when it comes back after a title changed.
         .onChange(of: reloadRequest) {
             Task { await viewModel.refresh() }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { _ in
+            Task { await viewModel.loadFacetsIfNeeded(refresh: true) }
+        }
+        #endif
         .onChange(of: viewModel.filteredTotal, initial: true) {
-            reportFilteredCount?(viewModel.filteredTotal)
+            filteredCount?.wrappedValue = viewModel.filteredTotal
         }
     }
 
@@ -119,13 +109,9 @@ struct BrowseView: View {
     private var emptyContent: some View {
         ScrollView {
             VStack(spacing: WeFlixTheme.padding) {
-                if showsSearchShortcut {
-                    searchBar
-                }
-
                 controlBar
 
-                if hasActiveFilters {
+                if viewModel.filterState.hasActiveFilters {
                     activeFilterChips
                 }
 
@@ -192,11 +178,10 @@ struct BrowseView: View {
             },
             onRefresh: {
                 await viewModel.refresh()
-                pageDidRefresh?()
+                pageRefreshCount?.wrappedValue += 1
             },
             onUserScroll: { [jumpedLetter] in jumpedLetter.letter = nil }
         )
-        .reportsLibraryPageScrollView()
         .environment(\.browseLibraryId, libraryId)
         .onChange(of: scrollToTopRequest) {
             // A letter jump still waiting for its titles would move the page
@@ -209,13 +194,9 @@ struct BrowseView: View {
 
     private var gridHeader: some View {
         VStack(spacing: WeFlixTheme.padding) {
-            if showsSearchShortcut {
-                searchBar
-            }
-
             controlBar
 
-            if hasActiveFilters {
+            if viewModel.filterState.hasActiveFilters {
                 activeFilterChips
             }
         }
@@ -225,13 +206,9 @@ struct BrowseView: View {
     private var scrollContent: some View {
         ScrollView {
             VStack(spacing: WeFlixTheme.padding) {
-                if showsSearchShortcut {
-                    searchBar
-                }
-
                 controlBar
 
-                if hasActiveFilters {
+                if viewModel.filterState.hasActiveFilters {
                     activeFilterChips
                 }
 
@@ -239,7 +216,6 @@ struct BrowseView: View {
                     items: viewModel.items,
                     isLoading: viewModel.isLoading || !viewModel.hasLoaded,
                     hasMore: viewModel.hasMore,
-                    forcesThreeColumnsOnPhone: libraryId != nil,
                     onItemTap: { router.navigate(to: .itemDetail(browseItem: $0, libraryId: libraryId)) },
                     onLoadMore: {
                         Task { await viewModel.loadItems() }
@@ -249,7 +225,8 @@ struct BrowseView: View {
                         Task { await viewModel.loadEarlier(columns: columns) }
                     },
                     tracksScrollPosition: letterJump.isEngaged,
-                    onColumnCount: { [letterJump] in letterJump.columnCount = $0 }
+                    onColumnCount: { [letterJump] in letterJump.columnCount = $0 },
+                    placeholderAspect: viewModel.mediaType == .audiobook ? .square : .poster
                 )
                 .padding(.leading, WeFlixTheme.padding)
                 .padding(.trailing, gridTrailingPadding)
@@ -277,35 +254,6 @@ struct BrowseView: View {
             ? BrowseLetterIndex.reservedWidth
             : WeFlixTheme.padding
         #endif
-    }
-
-    // MARK: - Search Bar
-
-    private var searchBar: some View {
-        Button {
-            router.navigate(to: .search)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundColor(.weFlixSecondaryText)
-                Text(.librarySearchShortcut)
-                    .foregroundColor(.weFlixSecondaryText)
-                Spacer()
-            }
-            .font(.weFlixBody)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: WeFlixTheme.cornerRadius)
-                    .fill(Color.weFlixSurfaceVariant)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: WeFlixTheme.cornerRadius)
-                            .stroke(Color.weFlixOutline, lineWidth: 1)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, WeFlixTheme.padding)
     }
 
     // MARK: - Control bar (Sort + Filter + Shuffle)
@@ -352,28 +300,7 @@ struct BrowseView: View {
 
     private var sortMenu: some View {
         Menu {
-            ForEach(
-                CatalogSortKey.available(
-                    for: CatalogSortKey.sortMediaType(viewModel.mediaType, filter: viewModel.filterState),
-                    shownRatingSources: RatingSourcesStore.shared.shown,
-                    current: viewModel.filterState.sort
-                ),
-                id: \.self
-            ) { key in
-                Button {
-                    Task { await viewModel.setSort(key) }
-                } label: {
-                    if viewModel.filterState.sort == key {
-                        Label {
-                            Text(key.label)
-                        } icon: {
-                            Image(systemName: viewModel.filterState.effectiveOrder == .asc ? "arrow.up" : "arrow.down")
-                        }
-                    } else {
-                        Text(key.label)
-                    }
-                }
-            }
+            BrowseSortMenuItems(viewModel: viewModel)
         } label: {
             controlChip(
                 icon: "arrow.up.arrow.down",
@@ -458,8 +385,6 @@ struct BrowseView: View {
 
     // MARK: - Active Filters
 
-    private var hasActiveFilters: Bool { viewModel.hasActiveFilters }
-
     private var activeFilterChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -488,6 +413,39 @@ struct BrowseView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .weFlixGlass(in: .capsule)
+    }
+}
+
+#endif
+
+/// The sort orders a library offers, as menu items; the chosen one shows
+/// its direction.
+struct BrowseSortMenuItems: View {
+    let viewModel: BrowseViewModel
+
+    var body: some View {
+        ForEach(
+            CatalogSortKey.available(
+                for: CatalogSortKey.sortMediaType(viewModel.mediaType, filter: viewModel.filterState),
+                shownRatingSources: RatingSourcesStore.shared.shown,
+                current: viewModel.filterState.sort
+            ),
+            id: \.self
+        ) { key in
+            Button {
+                Task { await viewModel.setSort(key) }
+            } label: {
+                if viewModel.filterState.sort == key {
+                    Label {
+                        Text(key.label)
+                    } icon: {
+                        Image(systemName: viewModel.filterState.effectiveOrder == .asc ? "arrow.up" : "arrow.down")
+                    }
+                } else {
+                    Text(key.label)
+                }
+            }
+        }
     }
 }
 
@@ -539,21 +497,13 @@ enum LibraryPageTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Plezy-style chip tab selector for the Recommended/Library/Collections
-/// pages. Extracted so screens like `LibrariesTabView` can hoist it into a
-/// shared top-chrome `safeAreaInset` overlay.
+#if !os(iOS)
 struct LibraryPageTabSelector: View {
     @Binding var selectedTab: LibraryPageTab
-    /// Off when the caller has already made sure every chip fits.
-    var scrolls = true
 
     var body: some View {
-        if scrolls {
-            ScrollView(.horizontal, showsIndicators: false) {
-                chips.mouseDragScrolling()
-            }
-        } else {
-            chips
+        ScrollView(.horizontal, showsIndicators: false) {
+            chips.mouseDragScrolling()
         }
     }
 
@@ -583,6 +533,7 @@ struct LibraryPageTabSelector: View {
         .padding(.vertical, WeFlixTheme.smallPadding)
     }
 }
+#endif
 
 @Observable
 @MainActor
@@ -674,6 +625,9 @@ private class LibraryRecommendedViewModel {
 struct LibraryRecommendedView: View {
     let libraryId: Int
     var mediaScope: LibraryVideoScope? = nil
+    /// The shape of the library's row cards, for the first-load skeleton:
+    /// square in an audiobook library.
+    var cardAspect: MediaCardAspect = .poster
 
     @State private var viewModel = LibraryRecommendedViewModel()
     #if !os(tvOS)
@@ -682,10 +636,7 @@ struct LibraryRecommendedView: View {
     #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
-    #if os(iOS)
-    @Environment(\.statusColumn) private var statusColumn
-    #endif
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -709,8 +660,12 @@ struct LibraryRecommendedView: View {
                 } else if let error = viewModel.error {
                     ErrorView(state: error, onRetry: { Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) } })
                 } else if viewModel.isLoading {
-                    PosterRowsSkeleton()
+                    PosterRowsSkeleton(aspect: cardAspect)
+                        #if os(iOS)
+                        .padding(.top, WeFlixTheme.smallPadding)
+                        #else
                         .padding(.top, WeFlixTheme.padding)
+                        #endif
                 } else if viewModel.scopeIncomplete {
                     scopeNotice
                 } else {
@@ -729,7 +684,7 @@ struct LibraryRecommendedView: View {
                 } else if let error = viewModel.error {
                     ErrorView(state: error, onRetry: { Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) } })
                 } else if viewModel.isLoading {
-                    PosterRowsSkeleton()
+                    PosterRowsSkeleton(aspect: cardAspect)
                         .padding(.top, WeFlixTheme.padding)
                 } else if viewModel.scopeIncomplete {
                     scopeNotice
@@ -761,7 +716,7 @@ struct LibraryRecommendedView: View {
         }
         .refreshable {
             await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope)
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The Libraries tab keeps this page alive under its others, so a
         // title marked watched elsewhere would otherwise keep its old card
@@ -783,10 +738,10 @@ struct LibraryRecommendedView: View {
                 ForEach(viewModel.sections) { section in
                     SectionRow(
                         section: section,
-                        onItemTap: { destinationContentId, item in
+                        onItemTap: { item in
                             router.navigate(
                                 to: .itemDetail(
-                                    destinationContentId: destinationContentId,
+                                    destinationContentId: item.contentId,
                                     sectionItem: item,
                                     libraryId: libraryId
                                 )
@@ -808,11 +763,11 @@ struct LibraryRecommendedView: View {
                 .padding(.top, 8)
                 #endif
             }
+            #if os(iOS)
+            .padding(.top, WeFlixTheme.smallPadding)
+            #endif
             .padding(.bottom, WeFlixTheme.largePadding)
         }
-        #if os(iOS)
-        .scrollClipDisabled(statusColumn != nil)
-        #endif
         .weFlixScrollEdgeEffect()
         .reportsPageChromeScroll()
         .scrollsToTopOnLibraryDockRequest()

@@ -8,7 +8,7 @@ body:
 
         Ideas that need new server or web app behavior belong in [silo-server's Ideas](https://github.com/Silo-Server/silo-server/discussions/categories/ideas). Ideas for the other apps belong in [Android](https://github.com/Silo-Server/silo-android/discussions/categories/ideas) or [Roku](https://github.com/Silo-Server/silo-roku/discussions/categories/ideas) Ideas.
 
-        Silo will not accept Live TV, OTA/DVB tuners, IPTV, EPG/XMLTV guides, DVR, or `.strm` remote-stream files; [Project non-goals](https://github.com/Silo-Server/silo-server/blob/main/docs/non-goals.md) explains why.
+        WeFlix will not accept Live TV, OTA/DVB tuners, IPTV, EPG/XMLTV guides, DVR, or `.strm` remote-stream files; [Project non-goals](https://github.com/Silo-Server/silo-server/blob/main/docs/non-goals.md) explains why.
   - type: textarea
     id: problem
     attributes:
@@ -93,5 +93,5 @@ body:
       options:
         - label: I searched Ideas and the issue tracker, including issues closed as not planned, and this is not already proposed
           required: true
-        - label: This is not one of Silo's non-goals
+        - label: This is not one of WeFlix's non-goals
           required: true

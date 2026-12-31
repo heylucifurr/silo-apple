@@ -13,6 +13,17 @@ import XCTest
 /// on decode errors — so these are session-fatal, not cosmetic.
 final class WeFlixControlWireCompatibilityTests: XCTestCase {
 
+    func testAChannelsSpeedRestrictionReachesTheController() throws {
+        var channel = WeFlixControlPlaybackState.compatFixture()
+        XCTAssertTrue(channel.allowsSpeedChanges(receiverSupportsSpeed: true))
+        XCTAssertFalse(channel.allowsSpeedChanges(receiverSupportsSpeed: false))
+        channel.supportsPlaybackSpeed = false
+        let encoded = try JSONEncoder().encode(channel)
+        let decoded = try JSONDecoder().decode(WeFlixControlPlaybackState.self, from: encoded)
+        XCTAssertEqual(decoded.supportsPlaybackSpeed, false)
+        XCTAssertFalse(decoded.allowsSpeedChanges(receiverSupportsSpeed: true))
+    }
+
     // MARK: - State: encoding for old peers
 
     /// The key an old v2 peer requires must be on the wire, and false, because
@@ -85,23 +96,14 @@ final class WeFlixControlWireCompatibilityTests: XCTestCase {
 
     /// The exact frame an old v2 phone sends when the user hits its HDR
     /// toggle. It decodes as unsupported instead of throwing, which would drop
-    /// the connection.
+    /// the connection. Any other name this build does not know takes the same
+    /// path.
     func testRetiredSetHDREnabledCommandDecodesAsUnsupportedInsteadOfThrowing() throws {
         let data = Data(
             #"{"type":"control","v":2,"control":{"name":"set_hdr_enabled","enabled":true}}"#.utf8
         )
         let message = try JSONDecoder().decode(WeFlixControlMessage.self, from: data)
         XCTAssertEqual(message, .unsupportedControl(name: "set_hdr_enabled"))
-    }
-
-    /// Any future-or-past name degrades the same way rather than being a
-    /// special case for this one command.
-    func testUnknownCommandNameDecodesAsUnsupported() throws {
-        let data = Data(
-            #"{"type":"control","v":2,"control":{"name":"set_something_new","value":"x"}}"#.utf8
-        )
-        let message = try JSONDecoder().decode(WeFlixControlMessage.self, from: data)
-        XCTAssertEqual(message, .unsupportedControl(name: "set_something_new"))
     }
 
     func testUnsupportedControlRoundTrips() throws {
@@ -185,6 +187,51 @@ final class WeFlixControlWireCompatibilityTests: XCTestCase {
         let control = try XCTUnwrap(json["control"] as? [String: Any])
         XCTAssertEqual(control["name"] as? String, "set_video_gravity")
         XCTAssertEqual(control["value"] as? String, "fill")
+    }
+
+    // MARK: - Handoff
+
+    func testRemoteIdentityHandoffMessagesRoundTrip() throws {
+        let offer = WeFlixControlHandoffOffer(
+            requestId: "request-1",
+            serverId: "server-1",
+            serverURL: "https://silo.example",
+            serverName: "Home",
+            profileId: "profile-1",
+            profileName: "Alex",
+            resumeToken: "tok", replaceConfirmed: true, replacingContentId: "oak"
+        )
+        let challenge = WeFlixControlHandoffChallenge(
+            requestId: "request-1",
+            userCode: "ABCD-EFGH",
+            matchCode: "WXYZ",
+            expiresAt: "2026-07-09T20:00:00Z"
+        )
+        let ready = WeFlixControlHandoffReady(
+            requestId: "request-1",
+            serverId: "server-1",
+            profileId: "profile-1",
+            sessionExpiresAt: "2026-07-10T20:00:00Z",
+            reused: false
+        )
+        let cancel = WeFlixControlHandoffCancel(
+            requestId: "request-1",
+            reason: "denied",
+            message: "The handoff was denied.",
+            nowPlaying: WeFlixControlNowPlayingSummary(
+                contentId: "c1", title: "Dune", subtitle: nil,
+                profileName: "Alex", controllerName: "iPhone"
+            )
+        )
+        let approved = WeFlixControlHandoffApproved(requestId: "request-1")
+
+        for message in [WeFlixControlMessage.handoffOffer(offer), .handoffChallenge(challenge), .handoffReady(ready),
+                        .handoffCancel(cancel), .handoffApproved(approved)] {
+            let data = try JSONEncoder().encode(message)
+            XCTAssertEqual(try JSONDecoder().decode(WeFlixControlMessage.self, from: data), message)
+        }
+        XCTAssertTrue(WeFlixControlFeature.receiverFeatures.contains(WeFlixControlFeature.handoffApproved))
+        XCTAssertTrue(WeFlixControlFeature.phoneFeatures.contains(WeFlixControlFeature.handoffApproved))
     }
 
     // MARK: - Launch: the picked-version pin

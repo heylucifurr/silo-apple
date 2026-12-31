@@ -6,10 +6,16 @@ extension ResolvedSection {
         return type == "continue_watching" || type == "in_progress"
     }
 
+    /// The dedicated Next Up row. Matched exactly: `next_in_series` (books)
+    /// also contains "next" and must stay a poster row.
+    var isNextUpSection: Bool {
+        sectionType.lowercased() == "next_up"
+    }
+
     /// Rows whose cards Home can dismiss: Continue Watching, and Next Up
     /// when the profile shows it as its own row.
     var offersHomeDismissal: Bool {
-        isContinueWatchingSection || sectionType.lowercased() == "next_up"
+        isContinueWatchingSection || isNextUpSection
     }
 
     /// Whether the row already shows every card its full page would, so it
@@ -36,10 +42,7 @@ extension ResolvedSection {
 /// and Continue Watching resume rows).
 struct SectionRow: View {
     let section: ResolvedSection
-    /// Destination ID plus the card that initiated navigation. Continue
-    /// Watching may substitute a parent Series ID while retaining the episode
-    /// card as context for the detail route seed.
-    let onItemTap: (_ destinationContentId: String, _ item: SectionItem) -> Void
+    let onItemTap: (SectionItem) -> Void
     /// Opens the row's full page; see `MediaRow.onExploreAll`.
     var onExploreAll: (() -> Void)? = nil
     var onRemoveFromContinueWatching: ((SectionItem) -> Void)? = nil
@@ -51,8 +54,6 @@ struct SectionRow: View {
     /// when an unrelated view (e.g. the tvOS top menu) hands focus down into
     /// this row rather than the user d-padding into it.
     var focusRequest: Int = 0
-    /// Optional exact item target for the programmatic focus kick.
-    var focusRequestItemId: String? = nil
     /// tvOS detail-pop token forwarded to `MediaRow`; the row's ownership gate
     /// ensures only the launch row restores its exact previously focused card.
     var detailReturnFocusRequest: Int = 0
@@ -71,10 +72,8 @@ struct SectionRow: View {
     /// Optional tvOS card-strip padding override. Skyline uses this to keep
     /// the focused row short enough for the next row title preview.
     var cardVerticalPadding: CGFloat? = nil
-    /// Down at the row boundary — forwarded to `MediaRow` for the section pager.
-    var onMoveDown: (() -> Void)? = nil
     /// Live tvOS ownership gate for context-menu focus restoration.
-    var focusRestorationOwner: Binding<Bool>? = nil
+    var focusRestorationOwner: TVRowRestoration? = nil
     /// Reports watched changes for rows without an owning model's handler.
     @State private var watchedFeedback = MediaActionFeedback()
 
@@ -85,45 +84,32 @@ struct SectionRow: View {
     /// The app language, so a switch re-renders the title.
     @Environment(\.locale) private var locale
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
+    #if os(iOS)
+    @Environment(\.homeFeedCardWidths) private var cardWidths
+    #endif
 
     private var isContinueWatching: Bool {
         section.isContinueWatchingSection
     }
 
-    private var isEpisodeRow: Bool { Self.isEpisodeRow(section) }
-
     private var layout: MediaRowLayout { Self.layout(for: section) }
 
     /// True when the row should render 16:9 episode stills instead of posters.
-    /// A dedicated "Next Up" row always does. For other episode-bearing rows
-    /// the platforms differ: tvOS Skyline keeps every TV row with episodes as
-    /// a still, and keeps Continue Watching as a still-based resume row even
-    /// when the row currently contains movies only. A row that also carries
-    /// movies (the shared Recently Added row) stays a poster row, so one new
-    /// episode does not turn every movie card into a still. iOS/iPadOS/macOS
-    /// reserve stills for Continue Watching rows that actually contain episodes
-    /// and render episode-discovery rows (e.g. "Recently Released Episodes") as
-    /// ordinary series posters with an S·E badge.
+    /// Only Next Up and Continue Watching do. Every other row, including
+    /// episode-discovery rows such as Recently Released Episodes and Recently
+    /// Added TV, renders posters with an S·E caption, like the rest of Home.
+    /// tvOS Skyline keeps Continue Watching as a still-based resume row even
+    /// when it holds only movies; iOS/iPadOS/macOS use stills there only when
+    /// the row holds episodes.
     private static func isEpisodeRow(_ section: ResolvedSection) -> Bool {
-        if section.sectionType.lowercased().contains("next") {
-            return true
-        }
-        let hasEpisodeItems = section.items.contains(where: { $0.type.lowercased() == "episode" })
+        if section.isNextUpSection { return true }
         #if os(tvOS)
-        if section.isContinueWatchingSection {
-            return true
-        }
-        return hasEpisodeItems && section.items.allSatisfy { isTVItem($0.type) }
+        return section.isContinueWatchingSection
         #else
-        return section.isContinueWatchingSection && hasEpisodeItems
+        return section.isContinueWatchingSection
+            && section.items.contains(where: { $0.type.lowercased() == "episode" })
         #endif
     }
-
-    #if os(tvOS)
-    private static func isTVItem(_ type: String) -> Bool {
-        WeFlixMediaType.isEpisode(type) || WeFlixMediaType.isSeries(type) || WeFlixMediaType.isSeason(type)
-    }
-    #endif
 
     /// The card shape a section's row uses. Audiobook covers are square, so
     /// rows made entirely of audiobooks (Continue Listening, audiobook
@@ -145,8 +131,20 @@ struct SectionRow: View {
         #endif
     }
 
-    private var showProgress: Bool {
-        isContinueWatching || isEpisodeRow
+    private var effectivePosterCardWidth: CGFloat? {
+        #if os(iOS)
+        cardWidth ?? cardWidths?.poster
+        #else
+        cardWidth
+        #endif
+    }
+
+    private var effectiveThumbnailCardWidth: CGFloat? {
+        #if os(iOS)
+        cardWidths?.still ?? Self.thumbnailCardWidth
+        #else
+        Self.thumbnailCardWidth
+        #endif
     }
 
     var body: some View {
@@ -191,7 +189,6 @@ struct SectionRow: View {
             onCollectionFocus: onCollectionFocus,
             cardWidth: cardWidth,
             cardVerticalPadding: cardVerticalPadding,
-            onMoveDown: onMoveDown,
             focusRestorationOwner: focusRestorationOwner
         )
     }
@@ -204,17 +201,15 @@ struct SectionRow: View {
             onItemTap: selectItem,
             onItemPlay: allowsDirectPlayback ? playItem : nil,
             onExploreAll: section.showsWholeSection ? nil : onExploreAll,
-            showProgress: showProgress,
             icon: isContinueWatching ? "play.circle.fill" : nil,
             layout: layout,
             prefersDefaultFocusOnFirstItem: prefersDefaultFocusOnFirstItem,
             defaultFocusPriority: defaultFocusPriority,
             focusRequest: focusRequest,
-            focusRequestItemId: focusRequestItemId,
             detailReturnFocusRequest: detailReturnFocusRequest,
             onRemoveFromContinueWatching: section.offersHomeDismissal ? onRemoveFromContinueWatching : nil,
             onOpenContextDetail: nil,
-            showsPlayInContextMenu: isContinueWatching,
+            isContinueWatching: isContinueWatching,
             // Home is the only caller with a removal handler.
             showsSavedPlaybackMetadata: isContinueWatching && onRemoveFromContinueWatching != nil,
             onSetWatched: { item, played in
@@ -223,10 +218,9 @@ struct SectionRow: View {
             onMoveUp: onMoveUp,
             onItemFocus: onItemFocus,
             onExploreAllFocus: onExploreAllFocus,
-            cardWidth: cardWidth,
-            thumbnailCardWidth: Self.thumbnailCardWidth,
+            cardWidth: effectivePosterCardWidth,
+            thumbnailCardWidth: effectiveThumbnailCardWidth,
             cardVerticalPadding: cardVerticalPadding,
-            onMoveDown: onMoveDown,
             focusRestorationOwner: focusRestorationOwner
         )
         .mediaActionFeedback(watchedFeedback)
@@ -254,7 +248,7 @@ struct SectionRow: View {
             return
         }
 
-        onItemTap(contentId, item)
+        onItemTap(item)
     }
 
     /// Home injects a model-owned mutation so its membership-driven rows and

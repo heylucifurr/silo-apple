@@ -16,6 +16,13 @@ struct TVSettingsOption: Identifiable, Hashable {
     }
 }
 
+/// Option item for a single-button inline segmented cycle row on tvOS.
+struct TVSegmentedOption<ID: Hashable>: Identifiable {
+    let id: ID
+    let label: LocalizedStringResource
+    var accessibilityLabel: LocalizedStringResource? = nil
+}
+
 /// Canonical option sets shared by the tvOS settings sub-screens.
 enum TVSettingsOptions {
     /// Leads a profile-backed Playback picker: selected while this Apple TV
@@ -37,7 +44,7 @@ enum TVSettingsOptions {
 
     /// The Resolution picker, tagged with the contract's resolution members.
     static let resolution: [TVSettingsOption] = WeFlixQualityPresets.resolutionChoices.map {
-        .init(id: $0, label: .verbatim(WeFlixQualityPresets.resolutionLabel($0)))
+        .init(id: $0, label: WeFlixQualityPresets.resolutionLabel($0))
     }
 
     /// The Maximum Bitrate picker: "No limit", then each cap.
@@ -47,24 +54,11 @@ enum TVSettingsOptions {
     }
 
     static func audioLanguage(_ languages: [PlaybackLanguageOption], language: String) -> [TVSettingsOption] {
-        languageOptions(
-            languages,
-            language: language,
-            key: .playbackAudioLanguage,
-            unsetID: "",
-            fallbackUnsetLabel: "No preference"
-        )
-    }
-
-    /// The device's audio language choices. "No preference" is not stored on
-    /// a device, so it only appears for a value an earlier build stored.
-    static func deviceAudioLanguage(
-        _ languages: [PlaybackLanguageOption],
-        includingNoPreference: Bool,
-        language: String
-    ) -> [TVSettingsOption] {
-        let options = audioLanguage(languages, language: language)
-        return [useProfileSetting] + (includingNoPreference ? options : Array(options.dropFirst()))
+        [.init(
+            id: PlaybackPrefSentinel.originalLanguage,
+            label: .verbatim(SettingPresentationMetadata.audioLanguageUnsetLabel(language: language))
+        )]
+            + languages.map { .init(id: $0.code, label: .verbatim($0.label)) }
     }
 
     static let bufferAhead: [TVSettingsOption] =
@@ -72,17 +66,6 @@ enum TVSettingsOptions {
 
     static let deinterlaceMode: [TVSettingsOption] =
         DeinterlacePreference.allCases.map { .init(id: $0.rawValue, label: .verbatim($0.label)) }
-
-    static let deinterlaceFieldRate: [TVSettingsOption] =
-        DeinterlaceFieldRatePreference.allCases.map { .init(id: $0.rawValue, label: .verbatim($0.label)) }
-
-    static let nextUpPrompt: [TVSettingsOption] = [
-        .init(id: "0", label: .settingsNextUpAtEnd),
-        .init(id: "10", label: .settingsNextUpSecondsBeforeEnd(10)),
-        .init(id: "30", label: .settingsNextUpSecondsBeforeEnd(30)),
-        .init(id: "60", label: .settingsNextUpMinutesBeforeEnd(1)),
-        .init(id: "120", label: .settingsNextUpMinutesBeforeEnd(2)),
-    ]
 
     static let introSkipMode: [TVSettingsOption] = IntroSkipMode.allCases.map {
         TVSettingsOption(id: $0.wireValue, label: .verbatim($0.label))
@@ -125,15 +108,27 @@ enum TVSettingsOptions {
     }
 
     static let subtitleMode: [TVSettingsOption] =
-        SubtitleMode.allCases.map { .init(id: $0.rawValue, label: .verbatim($0.displayLabel)) }
+        [SubtitleMode.off, .auto, .always].map { .init(id: $0.rawValue, label: .verbatim($0.displayLabel)) }
 
     static let subtitleSize: [TVSettingsOption] =
-        SubtitleFontSizePreset.allCases.map { .init(id: $0.rawValue, label: .verbatim($0.label)) }
+        SubtitleFontSizePreset.allCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
 
     static let fontFamily: [TVSettingsOption] =
         SubtitleFontFamilyPreset.allCases.map {
             .init(id: $0.rawValue, label: .verbatim($0.label), previewFontName: $0.assFontName)
         }
+
+    static func colorOptions(
+        _ colors: [(hex: String, label: String)],
+        including currentHex: String
+    ) -> [TVSettingsOption] {
+        let normalized = currentHex.lowercased()
+        var options = colors.map { TVSettingsOption(id: $0.hex, label: .verbatim($0.label)) }
+        if !colors.contains(where: { $0.hex.caseInsensitiveCompare(normalized) == .orderedSame }) {
+            options.insert(TVSettingsOption(id: normalized, label: .verbatim(normalized.uppercased())), at: 0)
+        }
+        return options
+    }
 
     static let fontColor: [TVSettingsOption] =
         SubtitleAppearance.fontColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
@@ -142,7 +137,7 @@ enum TVSettingsOptions {
         SubtitleAppearance.outlineColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
 
     static let backgroundStyle: [TVSettingsOption] =
-        SubtitleBackgroundStylePreset.selectableCases.map { .init(id: $0.rawValue, label: .verbatim($0.label)) }
+        SubtitleBackgroundStylePreset.selectableCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
 
     /// 5-point steps from `from`, plus the current value when another client
     /// stored one between them (see ``SubtitleAppearance/opacityPickerValues(current:lowest:step:)``).
@@ -168,19 +163,17 @@ enum TVSettingsOptions {
         SubtitleAppearance.backgroundColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
 
     static let position: [TVSettingsOption] =
-        SubtitlePositionPreset.allCases.map { .init(id: $0.rawValue, label: .verbatim($0.label)) }
+        SubtitlePositionPreset.allCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
 
     static func label(for id: String, in options: [TVSettingsOption]) -> LocalizedStringResource {
-        options.first(where: { $0.id == id })?.label ?? .verbatim("—")
+        options.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame })?.label ?? .verbatim("—")
     }
 }
 
 // MARK: - Rail row style
 
-/// Left-rail row: quiet at rest, `chrome.selected` fill when it is the
-/// active category, white platter with dark content on focus. Matches the
-/// Skyline panel-row grammar (`TVBrowsePanelRowStyle`) with a selected
-/// state added.
+/// Theatre Glass left-rail row: translucent glass selected highlight at rest,
+/// crisp white platter with `#060608` ink on focus.
 struct TVSettingsRailRowStyle: ButtonStyle {
     var isSelected: Bool = false
     var isDestructive: Bool = false
@@ -203,17 +196,23 @@ private struct TVSettingsRailRowBody: View {
     var body: some View {
         configuration.label
             .padding(.horizontal, 20)
-            .padding(.vertical, 15)
+            .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundColor(foreground)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(fill)
             )
+            .overlay {
+                if isSelected && !isFocused && !isDestructive {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                }
+            }
             .scaleEffect(configuration.isPressed ? 0.98 : (isFocused ? 1.012 : 1))
             .shadow(
-                color: isFocused ? Color.black.opacity(0.5) : .clear,
-                radius: 18,
+                color: isFocused ? Color.black.opacity(0.55) : .clear,
+                radius: 20,
                 y: 8
             )
             .animation(.easeOut(duration: WeFlixTheme.fastDuration), value: isFocused)
@@ -221,23 +220,24 @@ private struct TVSettingsRailRowBody: View {
 
     private var foreground: Color {
         if isDestructive {
-            return isFocused ? .white : .weFlixError
+            return isFocused ? .white : .weFlixSettingsDanger
         }
-        return isFocused ? .weFlixBackground : .weFlixOnSurface
+        return isFocused ? .weFlixSettingsCanvas : .weFlixSettingsTextPrimary
     }
 
     private var fill: Color {
-        if isDestructive && isFocused { return .weFlixError }
-        if isFocused { return .weFlixOnSurface }
-        if isSelected { return .weFlixChromeSelectedFill }
+        if isDestructive && isFocused { return .weFlixSettingsDanger }
+        if isFocused { return Color(hex: "#F4F4F7") }
+        if isSelected { return Color.white.opacity(0.095) }
         return .clear
     }
 }
 
 // MARK: - Pane row style
 
-/// Detail-pane row: faint glass fill with a hairline at rest, white
-/// platter with dark content on focus.
+/// Theatre Glass open detail-pane row: single-layer faint translucent glass
+/// with hairline specular contour at rest, `#F4F4F7` focused platter with
+/// `#060608` dark ink on focus.
 struct TVSettingsPaneRowStyle: ButtonStyle {
     var isDestructive: Bool = false
     var isSelected: Bool = false
@@ -258,27 +258,19 @@ private struct TVSettingsPaneRowBody: View {
     @Environment(\.isFocused) private var isFocused
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         configuration.label
             .padding(.horizontal, 24)
-            .padding(.vertical, 17)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundColor(foreground)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(backgroundFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        borderColor,
-                        lineWidth: 1
-                    )
-            )
-            .scaleEffect(configuration.isPressed ? 0.98 : (isFocused ? 1.012 : 1))
+            .background(shape.fill(backgroundFill))
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+            .scaleEffect(configuration.isPressed ? 0.985 : (isFocused ? 1.012 : 1))
             .shadow(
-                color: isFocused ? Color.black.opacity(0.5) : .clear,
-                radius: 18,
-                y: 8
+                color: isFocused ? Color.black.opacity(0.55) : .clear,
+                radius: 22,
+                y: 9
             )
             .focusEffectDisabled()
             .animation(.easeOut(duration: WeFlixTheme.fastDuration), value: isFocused)
@@ -286,111 +278,453 @@ private struct TVSettingsPaneRowBody: View {
 
     private var foreground: Color {
         if isDestructive {
-            return isFocused ? Color(hex: "#D22F3F") : .weFlixError
+            return isFocused ? .weFlixErrorFocused : .weFlixSettingsDanger
         }
-        return isFocused ? .weFlixBackground : .weFlixOnSurface
+        return isFocused ? .weFlixSettingsCanvas : .weFlixSettingsTextPrimary
     }
 
     private var backgroundFill: Color {
-        if isFocused { return .weFlixOnSurface }
-        if isSelected { return .weFlixChromeSelectedFill }
-        return .weFlixChromeRestingFill
+        if isFocused { return Color(hex: "#F4F4F7") }
+        if isSelected { return Color.white.opacity(0.095) }
+        return Color.weFlixSettingsGlass
     }
 
     private var borderColor: Color {
         if isFocused { return .clear }
-        if isSelected { return .weFlixChromeSelectedBorder }
-        return .weFlixChromeRestingBorder
+        if isSelected { return Color.white.opacity(0.16) }
+        return Color.weFlixSettingsGlassBorder
+    }
+}
+
+// MARK: - Green #30D158 Switch Pill & Custom Badge
+
+/// Inline green `#30D158` switch pill rendered at the trailing edge of boolean
+/// tvOS settings rows (`silo-design/decisions/011-switch-style.md`).
+/// Stays legible on both resting dark glass and white focused platters.
+struct TVSettingsSwitchPill: View {
+    let isOn: Bool
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule(style: .continuous)
+                .fill(trackFill)
+                .frame(width: 64, height: 34)
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(trackStroke, lineWidth: 1)
+                }
+
+            Circle()
+                .fill(Color.white)
+                .frame(width: 26, height: 26)
+                .shadow(color: Color.black.opacity(0.35), radius: 3, y: 1)
+                .padding(4)
+        }
+        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isOn)
+        .accessibilityHidden(true)
+    }
+
+    private var trackFill: Color {
+        if isOn {
+            return Color.weFlixSwitchOn
+        }
+        return isFocused ? Color.black.opacity(0.26) : Color.white.opacity(0.18)
+    }
+
+    private var trackStroke: Color {
+        if isOn {
+            return isFocused ? Color.black.opacity(0.12) : Color.white.opacity(0.18)
+        }
+        return isFocused ? Color.black.opacity(0.14) : Color.white.opacity(0.10)
+    }
+}
+
+/// Quiet `Custom` indicator on Playback rows overridden for this Apple TV.
+struct TVSettingsCustomBadge: View {
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Text(.settingsPlaybackCustomBadge)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(isFocused ? Color.weFlixSettingsCanvas.opacity(0.76) : Color.weFlixSettingsTextSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isFocused ? Color.black.opacity(0.10) : Color.white.opacity(0.09))
+            )
     }
 }
 
 // MARK: - Pane rows
 
-/// Picker row: title, current value, chevron. Activating it presents the
-/// option sheet.
+/// Picker row: title, optional `Custom` badge, current value, chevron.
+/// Activating it presents the focus-isolated option sheet or opens a page.
 struct TVSettingsPickerRow: View {
     let title: LocalizedStringResource
-    let value: LocalizedStringResource
+    /// Nil for a row that only opens a page.
+    var value: LocalizedStringResource? = nil
+    var isCustom: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 Text(title)
-                    .font(.system(size: 26))
+                    .font(.system(size: 25, weight: .medium))
                     .lineLimit(1)
+                if isCustom {
+                    TVSettingsCustomBadge()
+                }
                 Spacer(minLength: 16)
-                Text(value)
-                    .font(.system(size: 24))
-                    .opacity(0.68)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                if let value {
+                    Text(value)
+                        .font(.system(size: 23))
+                        .opacity(0.68)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
                 Image(systemName: "chevron.forward")
-                    .font(.system(size: 18, weight: .semibold))
-                    .opacity(0.55)
+                    .font(.system(size: 17, weight: .semibold))
+                    .opacity(0.5)
             }
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
     }
 }
 
-/// One-press boolean row in the system-Settings idiom: click flips the
-/// value, the trailing text reads On / Off. (Same pattern as the player
-/// info HUD — no `Toggle`, whose system chrome fights the custom layout.)
+/// One-press boolean row with an inline green `#30D158` switch pill.
+/// Click flips the value immediately; Left still returns cleanly to the rail.
 struct TVSettingsToggleRow: View {
     let title: LocalizedStringResource
+    /// For a page without the caption bar that explains the focused row.
+    var detail: LocalizedStringResource? = nil
     let isOn: Bool
+    var isCustom: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 16) {
-                Text(title)
-                    .font(.system(size: 26))
-                    .lineLimit(1)
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 25, weight: .medium))
+                        .lineLimit(1)
+                    if let detail {
+                        Text(detail)
+                            .font(.system(size: 20))
+                            .opacity(0.68)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if isCustom {
+                    TVSettingsCustomBadge()
+                }
                 Spacer(minLength: 16)
-                Text(isOn ? LocalizedStringResource.settingsOn : .settingsOff)
-                    .font(.system(size: 24, weight: isOn ? .semibold : .regular))
-                    .opacity(isOn ? 0.9 : 0.55)
+                TVSettingsSwitchPill(isOn: isOn)
             }
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityValue(Text(isOn ? LocalizedStringResource.settingsOn : .settingsOff))
         .accessibilityAddTraits(.isToggle)
     }
 }
 
-/// Visually groups controls owned by a parent setting. Inactive groups
-/// stay in the focus graph so their values remain inspectable, but the
-/// owner is responsible for ignoring edits until `enabled` is true.
-struct TVSettingsNestedGroup<Content: View>: View {
-    let enabled: Bool
-    /// What VoiceOver says while the group is locked: how to unlock it.
-    let disabledHint: LocalizedStringResource
-    let content: Content
+/// Single-button inline segmented pill row for 2–4 discrete options on tvOS.
+///
+/// Keeping the entire row as ONE native focusable `Button` obeys
+/// `docs/tvos-focus.md`: Left from any detail row ALWAYS returns cleanly to
+/// the selected category in the rail without horizontal focus traps, while
+/// Select cycles immediately through the visible pills.
+struct TVSettingsSegmentedCycleRow<ID: Hashable>: View {
+    let title: LocalizedStringResource
+    var isCustom: Bool = false
+    let options: [TVSegmentedOption<ID>]
+    let selection: ID
+    let onSelect: (ID) -> Void
 
-    init(enabled: Bool, disabledHint: LocalizedStringResource, @ViewBuilder content: () -> Content) {
-        self.enabled = enabled
-        self.disabledHint = disabledHint
-        self.content = content()
+    var body: some View {
+        Button(action: cycleToNext) {
+            TVSettingsSegmentedCycleRowContent(
+                title: title,
+                isCustom: isCustom,
+                options: options,
+                selection: selection
+            )
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(selectedAccessibilityLabel))
+    }
+
+    private var selectedAccessibilityLabel: LocalizedStringResource {
+        let match = options.first(where: { $0.id == selection })
+        return match?.accessibilityLabel ?? match?.label ?? .verbatim("")
+    }
+
+    private func cycleToNext() {
+        guard !options.isEmpty else { return }
+        if let index = options.firstIndex(where: { $0.id == selection }) {
+            let nextIndex = (index + 1) % options.count
+            onSelect(options[nextIndex].id)
+        } else {
+            onSelect(options[0].id)
+        }
+    }
+}
+
+private struct TVSettingsSegmentedCycleRowContent<ID: Hashable>: View {
+    let title: LocalizedStringResource
+    let isCustom: Bool
+    let options: [TVSegmentedOption<ID>]
+    let selection: ID
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 25, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if isCustom {
+                    TVSettingsCustomBadge()
+                }
+            }
+
+            Spacer(minLength: 14)
+
+            HStack(spacing: 4) {
+                ForEach(options) { option in
+                    let isSelected = option.id == selection
+                    Text(option.label)
+                        .font(.system(size: 19, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(pillForeground(isSelected: isSelected))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(pillBackground)
+                            }
+                        }
+                }
+            }
+            .padding(4)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(isFocused ? Color.black.opacity(0.11) : Color.black.opacity(0.36))
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        isFocused ? Color.black.opacity(0.08) : Color.white.opacity(0.08),
+                        lineWidth: 1
+                    )
+            }
+        }
+    }
+
+    private var pillBackground: Color {
+        isFocused ? Color.weFlixSettingsCanvas : Color.white.opacity(0.20)
+    }
+
+    private func pillForeground(isSelected: Bool) -> Color {
+        if isSelected {
+            return .white
+        }
+        return isFocused ? Color.weFlixSettingsCanvas.opacity(0.65) : Color.weFlixSettingsTextSecondary
+    }
+}
+
+/// Single-button row displaying inline color swatches for subtitle text, box,
+/// and outline colors. Activating it opens the focus-isolated color picker.
+struct TVSettingsSwatchRow: View {
+    let title: LocalizedStringResource
+    let colors: [(hex: String, label: String)]
+    let selectedHex: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            TVSettingsSwatchRowContent(
+                title: title,
+                colors: colors,
+                selectedHex: selectedHex
+            )
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
+        .accessibilityValue(Text(verbatim: selectedColorLabel))
+    }
+
+    private var selectedColorLabel: String {
+        colors.first(where: { $0.hex.caseInsensitiveCompare(selectedHex) == .orderedSame })?.label
+            ?? selectedHex.uppercased()
+    }
+}
+
+private struct TVSettingsSwatchRowContent: View {
+    let title: LocalizedStringResource
+    let colors: [(hex: String, label: String)]
+    let selectedHex: String
+    @Environment(\.isFocused) private var isFocused
+
+    private var displayedColors: [(hex: String, label: String)] {
+        let normalized = selectedHex.lowercased()
+        if colors.contains(where: { $0.hex.caseInsensitiveCompare(normalized) == .orderedSame }) {
+            return colors
+        }
+        return [(normalized, normalized.uppercased())] + colors
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            content
+        HStack(spacing: 14) {
+            Text(title)
+                .font(.system(size: 25, weight: .medium))
+                .lineLimit(1)
+
+            Spacer(minLength: 14)
+
+            HStack(spacing: 9) {
+                ForEach(displayedColors, id: \.hex) { color in
+                    let isSelected = color.hex.caseInsensitiveCompare(selectedHex) == .orderedSame
+                    Circle()
+                        .fill(Color(hex: color.hex))
+                        .frame(width: 22, height: 22)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(
+                                    isSelected
+                                        ? (isFocused ? Color.weFlixSettingsCanvas : Color.white)
+                                        : (isFocused ? Color.black.opacity(0.28) : Color.white.opacity(0.26)),
+                                    lineWidth: isSelected ? 2.5 : 1.25
+                                )
+                        }
+                        .scaleEffect(isSelected ? 1.15 : 1)
+                }
+            }
+
+            Image(systemName: "chevron.forward")
+                .font(.system(size: 17, weight: .semibold))
+                .opacity(0.5)
         }
-        .padding(8)
-        .background(
+    }
+}
+
+/// Single-button stepped percentage row displaying a 10-segment visual meter
+/// and tabular percentage value. Activating it opens the picker sheet with
+/// off-list values preserved losslessly.
+struct TVSettingsMeterRow: View {
+    let title: LocalizedStringResource
+    let value: Int
+    let range: ClosedRange<Int>
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            TVSettingsMeterRowContent(title: title, value: value, range: range)
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
+        .accessibilityValue(Text(verbatim: LocaleFormat.percent(value)))
+    }
+}
+
+private struct TVSettingsMeterRowContent: View {
+    let title: LocalizedStringResource
+    let value: Int
+    let range: ClosedRange<Int>
+    @Environment(\.isFocused) private var isFocused
+
+    private var filledSegments: Int {
+        guard range.upperBound > range.lowerBound else { return 10 }
+        let clamped = max(range.lowerBound, min(range.upperBound, value))
+        if clamped == 0 { return 0 }
+        let fraction = Double(clamped - range.lowerBound) / Double(range.upperBound - range.lowerBound)
+        return max(1, min(10, Int((fraction * 10).rounded())))
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 25, weight: .medium))
+                .lineLimit(1)
+                .layoutPriority(1)
+
+            Spacer(minLength: 10)
+
+            HStack(spacing: 3) {
+                ForEach(0..<10, id: \.self) { index in
+                    Capsule(style: .continuous)
+                        .fill(segmentFill(filled: index < filledSegments))
+                        .frame(width: 10, height: 7)
+                }
+            }
+
+            Text(verbatim: LocaleFormat.percent(value))
+                .font(.system(size: 22, weight: .semibold))
+                .monospacedDigit()
+                .frame(minWidth: 64, alignment: .trailing)
+
+            Image(systemName: "chevron.forward")
+                .font(.system(size: 17, weight: .semibold))
+                .opacity(0.5)
+        }
+    }
+
+    private func segmentFill(filled: Bool) -> Color {
+        if filled {
+            return isFocused ? Color.weFlixSettingsCanvas : Color.white.opacity(0.86)
+        }
+        return isFocused ? Color.black.opacity(0.16) : Color.white.opacity(0.14)
+    }
+}
+
+/// Contextual caption bar anchored at the bottom of the tvOS
+/// Settings detail pane. Purely passive: derived from `@FocusState` with zero
+/// focus interception.
+struct TVSettingsContextualCaptionBar: View {
+    let text: String
+    let hint: String?
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Text(verbatim: text)
+                .font(.system(size: 22))
+                .foregroundStyle(Color.weFlixSettingsTextSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            if let hint, !hint.isEmpty {
+                Text(verbatim: hint)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Color.weFlixSettingsTextTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 10)
+        .frame(minHeight: 68)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.weFlixSettingsCanvas.opacity(0.94))
+        .overlay(Color.white.opacity(0.035))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.weFlixSettingsDivider)
+                .frame(height: 1)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.025))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
-        )
-        .padding(.leading, 24)
-        .opacity(enabled ? 1 : 0.42)
-        .accessibilityHint(enabled ? Text(verbatim: "") : Text(disabledHint))
+                .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -403,26 +737,27 @@ struct TVSettingsInfoRow: View {
     var body: some View {
         HStack(spacing: 16) {
             Text(title)
-                .font(.system(size: 26))
+                .font(.system(size: 25, weight: .medium))
                 .lineLimit(1)
             Spacer(minLength: 16)
             Text(value)
-                .font(.system(size: 24))
+                .font(.system(size: 23))
+                .monospacedDigit()
                 .opacity(0.68)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 17)
+        .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .foregroundColor(.weFlixOnSurface)
+        .foregroundColor(.weFlixSettingsTextPrimary)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.weFlixSurfaceElevated.opacity(0.84))
+                .fill(Color.white.opacity(0.03))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.weFlixChromeRestingBorder, lineWidth: 1)
+                .strokeBorder(Color.white.opacity(0.065), lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
     }
@@ -438,16 +773,19 @@ struct TVSettingsSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 19, weight: .semibold))
-            .tracking(1.2)
-            .foregroundStyle(Color.weFlixSecondaryText)
+            .font(.system(size: 21, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+            .tracking(1.1)
+            .textCase(.uppercase)
+            .foregroundStyle(Color.weFlixSettingsTextSecondary)
             .padding(.horizontal, 24)
-            .padding(.top, 26)
-            .padding(.bottom, 6)
+            .padding(.top, 22)
+            .padding(.bottom, 4)
     }
 }
 
-/// Explanatory caption under a section's rows.
+/// Explanatory caption under a section's rows (used sparingly for errors or
+/// modal notices; everyday row captions live in the anchored bottom bar).
 struct TVSettingsFooter: View {
     let text: LocalizedStringResource
 
@@ -455,8 +793,8 @@ struct TVSettingsFooter: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 19))
-            .foregroundColor(.weFlixSecondaryText)
+            .font(.system(size: 22))
+            .foregroundColor(.weFlixSettingsTextSecondary)
             .padding(.horizontal, 24)
             .padding(.top, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -477,7 +815,7 @@ struct TVSettingsWarningFooter: View {
             Text(text)
         }
         .font(.body)
-        .foregroundColor(.weFlixError)
+        .foregroundColor(.weFlixSettingsDanger)
         .padding(.horizontal, 24)
         .padding(.top, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -488,22 +826,22 @@ struct TVSettingsWarningFooter: View {
 
 // MARK: - Confirmation overlay
 
-/// Settings-styled destructive confirmation used instead of the native tvOS
-/// alert, whose app-wide tint can leave focused Cancel text without contrast.
+/// Settings-styled confirmation used instead of the native tvOS alert, whose
+/// app-wide tint can leave focused Cancel text without contrast.
 struct TVSettingsConfirmationOverlay: View {
     let title: LocalizedStringResource
     var message: LocalizedStringResource? = nil
+    var cancelTitle: LocalizedStringResource = .commonCancel
     let confirmTitle: LocalizedStringResource
-    var additionalDestructiveTitle: LocalizedStringResource? = nil
+    var isDestructive = true
     let cancel: () -> Void
     let confirm: () -> Void
-    var additionalDestructiveAction: (() -> Void)? = nil
 
     @FocusState private var focusedAction: Action?
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.62)
+            Color.black.opacity(0.68)
                 .ignoresSafeArea()
                 .onTapGesture(perform: cancel)
 
@@ -511,12 +849,12 @@ struct TVSettingsConfirmationOverlay: View {
                 VStack(spacing: 12) {
                     Text(title)
                         .font(.system(size: 38, weight: .semibold))
-                        .foregroundColor(.weFlixOnSurface)
+                        .foregroundColor(.weFlixSettingsTextPrimary)
 
                     if let message {
                         Text(message)
                             .font(.system(size: 22))
-                            .foregroundColor(.weFlixSecondaryText)
+                            .foregroundColor(.weFlixSettingsTextSecondary)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: 820)
                             .fixedSize(horizontal: false, vertical: true)
@@ -525,13 +863,15 @@ struct TVSettingsConfirmationOverlay: View {
 
                 HStack(spacing: 16) {
                     Button(action: cancel) {
-                        Text(.commonCancel)
+                        Text(cancelTitle)
                             .font(.system(size: 24, weight: .semibold))
                             .frame(maxWidth: .infinity, alignment: .center)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
                     }
-                        .buttonStyle(TVSettingsPaneRowStyle())
-                        .frame(width: buttonWidth)
-                        .focused($focusedAction, equals: .cancel)
+                    .buttonStyle(TVSettingsPaneRowStyle())
+                    .frame(width: 260)
+                    .focused($focusedAction, equals: .cancel)
 
                     Button(action: confirm) {
                         Text(confirmTitle)
@@ -540,23 +880,9 @@ struct TVSettingsConfirmationOverlay: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
                     }
-                        .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
-                        .frame(width: buttonWidth)
-                        .focused($focusedAction, equals: .confirm)
-
-                    if let additionalDestructiveTitle,
-                       let additionalDestructiveAction {
-                        Button(action: additionalDestructiveAction) {
-                            Text(additionalDestructiveTitle)
-                                .font(.system(size: 24, weight: .semibold))
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.65)
-                        }
-                        .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
-                        .frame(width: buttonWidth)
-                        .focused($focusedAction, equals: .additionalDestructive)
-                    }
+                    .buttonStyle(TVSettingsPaneRowStyle(isDestructive: isDestructive))
+                    .frame(width: 260)
+                    .focused($focusedAction, equals: .confirm)
                 }
             }
             .padding(.horizontal, 48)
@@ -567,7 +893,7 @@ struct TVSettingsConfirmationOverlay: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .strokeBorder(Color.weFlixChromeRestingBorder, lineWidth: 1)
+                    .strokeBorder(Color.weFlixSettingsGlassBorder, lineWidth: 1)
             )
             .focusSection()
             .defaultFocus($focusedAction, .cancel, priority: .userInitiated)
@@ -579,31 +905,30 @@ struct TVSettingsConfirmationOverlay: View {
     private enum Action: Hashable {
         case cancel
         case confirm
-        case additionalDestructive
-    }
-
-    private var buttonWidth: CGFloat {
-        additionalDestructiveTitle == nil ? 260 : 320
     }
 }
 
-// MARK: - Privacy policy handoff
+// MARK: - URL QR handoff (Privacy Policy & Source Code)
 
-/// Apple TV has no general-purpose web browser, so HTTPS links have no system
-/// destination. Present the public policy URL as a QR handoff instead.
-struct TVPrivacyPolicyOverlay: View {
+/// Apple TV has no general-purpose web browser, so HTTPS links present a QR
+/// handoff modal instead.
+struct TVURLQROverlay: View {
+    let title: LocalizedStringResource
+    let systemImage: String
+    let prompt: LocalizedStringResource
+    let url: URL
     let dismiss: () -> Void
 
     @FocusState private var isDoneFocused: Bool
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.76)
+            Color.black.opacity(0.78)
                 .ignoresSafeArea()
 
             HStack(spacing: 54) {
                 QRCodeView(
-                    content: WeFlixLegalLinks.privacyPolicy.absoluteString,
+                    content: url.absoluteString,
                     size: 320
                 )
                 .padding(22)
@@ -611,25 +936,24 @@ struct TVPrivacyPolicyOverlay: View {
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 22) {
-                    Image(systemName: "hand.raised.fill")
+                    Image(systemName: systemImage)
                         .font(.system(size: 38, weight: .semibold))
-                        .foregroundStyle(Color.weFlixOnSurface)
+                        .foregroundStyle(Color.weFlixSettingsTextPrimary)
                         .accessibilityHidden(true)
 
-                    Text(.settingsAboutPrivacyPolicy)
+                    Text(title)
                         .font(.system(size: 42, weight: .bold))
-                        .foregroundStyle(Color.weFlixOnSurface)
+                        .foregroundStyle(Color.weFlixSettingsTextPrimary)
 
-                    Text(.settingsPrivacyPolicyScanPrompt)
+                    Text(prompt)
                         .font(.system(size: 23))
-                        .foregroundStyle(Color.weFlixSecondaryText)
+                        .foregroundStyle(Color.weFlixSettingsTextSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Text(WeFlixLegalLinks.privacyPolicy.absoluteString)
+                    Text(url.absoluteString)
                         .font(.system(size: 20, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.weFlixSecondaryText)
-                        .accessibilityLabel(Text(.settingsPrivacyPolicyUrlLabel))
-                        .accessibilityValue(WeFlixLegalLinks.privacyPolicy.absoluteString)
+                        .foregroundStyle(Color.weFlixSettingsTextSecondary)
+                        .accessibilityValue(url.absoluteString)
 
                     Button(action: dismiss) {
                         Text(.commonDone)
@@ -649,13 +973,27 @@ struct TVPrivacyPolicyOverlay: View {
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 32, style: .continuous)
-                    .strokeBorder(Color.weFlixChromeRestingBorder, lineWidth: 1)
+                    .strokeBorder(Color.weFlixSettingsGlassBorder, lineWidth: 1)
             }
             .focusSection()
             .defaultFocus($isDoneFocused, true, priority: .userInitiated)
         }
         .onAppear { isDoneFocused = true }
         .onExitCommand(perform: dismiss)
+    }
+}
+
+struct TVPrivacyPolicyOverlay: View {
+    let dismiss: () -> Void
+
+    var body: some View {
+        TVURLQROverlay(
+            title: .settingsAboutPrivacyPolicy,
+            systemImage: "hand.raised.fill",
+            prompt: .settingsPrivacyPolicyScanPrompt,
+            url: WeFlixLegalLinks.privacyPolicy,
+            dismiss: dismiss
+        )
     }
 }
 
@@ -670,11 +1008,8 @@ struct TVSettingsPickerSheet: View {
     let options: [TVSettingsOption]
     @Binding var selection: String
     var subtitlePreviewAppearance: SubtitleAppearance? = nil
-    var allowsSelection = true
-    var disabledMessage: LocalizedStringResource? = nil
-    var onDismiss: (() -> Void)? = nil
+    let onDismiss: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.resetFocus) private var resetFocus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
@@ -685,32 +1020,30 @@ struct TVSettingsPickerSheet: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                Color.weFlixBackground.opacity(0.88)
+                Color.weFlixSettingsCanvas.opacity(0.88)
                     .ignoresSafeArea()
 
-                pickerCard(
-                    width: min(760, geometry.size.width - 240),
-                    height: min(
-                        max(preferredCardHeight, 390),
-                        min(760, geometry.size.height - 160)
-                    )
-                )
+                TVSettingsPickerCardLayout(maxHeight: min(760, geometry.size.height - 160)) {
+                    pickerCard(width: min(760, geometry.size.width - 240))
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .preferredColorScheme(.dark)
         .focusScope(pickerFocusScope)
         .focusSection()
+        // Without this the engine opens the sheet on its first option.
+        .defaultFocus($focusedOptionID, selectedOptionID, priority: .userInitiated)
         .onExitCommand(perform: close)
         .onDisappear { isClosing = true }
         .onChange(of: focusedOptionID) { _, value in
-            if allowsSelection, value == nil, !isClosing {
+            if value == nil, !isClosing {
                 claimFocus()
             }
         }
     }
 
-    private func pickerCard(width: CGFloat, height: CGFloat) -> some View {
+    private func pickerCard(width: CGFloat) -> some View {
         let cardShape = RoundedRectangle(cornerRadius: 30, style: .continuous)
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -718,30 +1051,26 @@ struct TVSettingsPickerSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title)
                         .font(.system(size: 42, weight: .bold))
-                        .foregroundStyle(Color.weFlixOnSurface)
+                        .foregroundStyle(Color.weFlixSettingsTextPrimary)
                         .accessibilityAddTraits(.isHeader)
 
                     Text(.settingsPickerChooseOption)
                         .font(.system(size: 19))
-                        .foregroundStyle(Color.weFlixSecondaryText)
+                        .foregroundStyle(Color.weFlixSettingsTextSecondary)
                 }
 
                 Spacer(minLength: 12)
 
                 Label(.settingsPickerMenuToClose, systemImage: "arrow.uturn.backward")
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.weFlixSecondaryText)
+                    .foregroundStyle(Color.weFlixSettingsTextSecondary)
                     .padding(.horizontal, 15)
                     .padding(.vertical, 10)
                     .background(Color.white.opacity(0.055), in: Capsule())
                     .overlay {
                         Capsule()
-                            .strokeBorder(Color.weFlixChromeRestingBorder, lineWidth: 1)
-                }
-            }
-
-            if let disabledMessage {
-                TVSettingsFooter(disabledMessage)
+                            .strokeBorder(Color.weFlixSettingsGlassBorder, lineWidth: 1)
+                    }
             }
 
             if let subtitlePreviewAppearance {
@@ -751,7 +1080,7 @@ struct TVSettingsPickerSheet: View {
             }
 
             Rectangle()
-                .fill(Color.weFlixChromeRestingBorder)
+                .fill(Color.weFlixSettingsDivider)
                 .frame(height: 1)
 
             ScrollViewReader { proxy in
@@ -760,7 +1089,7 @@ struct TVSettingsPickerSheet: View {
                         ForEach(options) { option in
                             TVSettingsPickerOptionRow(
                                 option: option,
-                                isSelected: option.id == selection,
+                                isSelected: option.id.caseInsensitiveCompare(selection) == .orderedSame,
                                 focusedOptionID: $focusedOptionID
                             ) {
                                 selection = option.id
@@ -774,23 +1103,8 @@ struct TVSettingsPickerSheet: View {
                 }
                 .contentMargins(.vertical, 8, for: .scrollContent)
                 .scrollIndicators(options.count > 7 ? .automatic : .hidden)
-                // Picker rows scale and cast a small shadow on focus. Keep
-                // those layers inside the list viewport so scrolling cannot
-                // paint over the header or beyond the card.
                 .clipped()
                 .onAppear {
-                    guard allowsSelection else {
-                        focusedOptionID = nil
-                        return
-                    }
-                    claimFocus()
-                    scrollToFocusedOption(with: proxy, animated: false)
-                }
-                .onChange(of: allowsSelection) { _, enabled in
-                    guard enabled else {
-                        focusedOptionID = nil
-                        return
-                    }
                     claimFocus()
                     scrollToFocusedOption(with: proxy, animated: false)
                 }
@@ -801,17 +1115,14 @@ struct TVSettingsPickerSheet: View {
                     scrollToFocusedOption(with: proxy)
                 }
             }
-            .disabled(!allowsSelection)
         }
         .padding(30)
-        .frame(width: width, height: height, alignment: .top)
+        .frame(width: width)
         .background(cardShape.fill(Color.weFlixSurfaceElevated.opacity(0.98)))
-        // Clip child layers first, then add the border and outer card shadow.
-        // This preserves the floating dialog while containing scroll content.
         .clipShape(cardShape)
         .overlay {
             cardShape.strokeBorder(
-                Color.weFlixChromeSelectedBorder.opacity(0.9),
+                Color.white.opacity(0.14),
                 lineWidth: 1
             )
         }
@@ -820,35 +1131,21 @@ struct TVSettingsPickerSheet: View {
         .accessibilityLabel(Text(.settingsPickerOptionsLabel(AppLanguage.string(title, locale: locale))))
     }
 
-    private var preferredCardHeight: CGFloat {
-        let chromeHeight: CGFloat = subtitlePreviewAppearance == nil ? 158 : 344
-        let disabledMessageHeight: CGFloat = disabledMessage == nil ? 0 : 72
-        let rowsHeight = options.reduce(CGFloat(0)) { $0 + estimatedRowHeight(for: $1) }
-        return chromeHeight + disabledMessageHeight + rowsHeight
-    }
-
-    /// Per-row height estimate including the list gap. Detail text wraps at
-    /// the card's fixed ~590pt text column, roughly 54 characters of 20pt
-    /// system text per line; rounding lines up leaves breathing room below
-    /// the last row instead of clipping a wrapped description.
-    private func estimatedRowHeight(for option: TVSettingsOption) -> CGFloat {
-        if let detail = option.detail {
-            let detailLines = max(1.0, (Double(AppLanguage.string(detail, locale: locale).count) / 54).rounded(.up))
-            return 88 + CGFloat(detailLines) * 26
-        }
-        return option.previewFontName != nil ? 88 : 72
-    }
-
     private func focusSelection() {
-        focusedOptionID = options.first { $0.id == selection }?.id ?? options.first?.id
+        focusedOptionID = selectedOptionID
+    }
+
+    private var selectedOptionID: String? {
+        options.first { $0.id.caseInsensitiveCompare(selection) == .orderedSame }?.id
+            ?? options.first?.id
     }
 
     private func claimFocus() {
-        guard allowsSelection, !isClosing else { return }
+        guard !isClosing else { return }
         focusSelection()
         Task { @MainActor in
             await Task.yield()
-            guard allowsSelection, !isClosing else { return }
+            guard !isClosing else { return }
             resetFocus(in: pickerFocusScope)
             focusSelection()
         }
@@ -857,11 +1154,7 @@ struct TVSettingsPickerSheet: View {
     private func close() {
         guard !isClosing else { return }
         isClosing = true
-        if let onDismiss {
-            onDismiss()
-        } else {
-            dismiss()
-        }
+        onDismiss()
     }
 
     private func previewAppearance(from base: SubtitleAppearance) -> SubtitleAppearance {
@@ -875,9 +1168,7 @@ struct TVSettingsPickerSheet: View {
     }
 
     private func scrollToFocusedOption(with proxy: ScrollViewProxy, animated: Bool = true) {
-        guard allowsSelection else { return }
-        let targetID = focusedOptionID ?? options.first { $0.id == selection }?.id ?? options.first?.id
-        guard let targetID else { return }
+        guard let targetID = focusedOptionID ?? selectedOptionID else { return }
         if animated, !reduceMotion {
             withAnimation(.easeOut(duration: WeFlixTheme.fastDuration)) {
                 proxy.scrollTo(targetID, anchor: .center)
@@ -885,6 +1176,22 @@ struct TVSettingsPickerSheet: View {
         } else {
             proxy.scrollTo(targetID, anchor: .center)
         }
+    }
+}
+
+/// Makes the card as tall as its header and options, up to `maxHeight`.
+/// Past that, the option list scrolls.
+private struct TVSettingsPickerCardLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let card = subviews.first else { return .zero }
+        let ideal = card.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: ideal.width, height: min(ideal.height, max(0, maxHeight)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -921,11 +1228,12 @@ private struct TVSettingsPickerOptionRow: View {
 
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 24, weight: .semibold))
-                    .opacity(isSelected ? 1 : 0)
+                    .foregroundStyle(isSelected ? Color.weFlixSwitchOn : .clear)
             }
         }
         .buttonStyle(TVSettingsPaneRowStyle(isSelected: isSelected))
         .focused($focusedOptionID, equals: option.id)
+        .accessibilityIdentifier("picker.\(option.id)")
         .accessibilityLabel(Text(option.label))
         .accessibilityHint(option.detail.map { Text($0) } ?? Text(verbatim: ""))
         .accessibilityValue(isSelected ? Text(.settingsMenuSelected) : Text(verbatim: ""))
@@ -938,10 +1246,17 @@ private struct TVSettingsPickerOptionRow: View {
 struct TVSettingsSubtitlePreview: View {
     let appearance: SubtitleAppearance
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
+    var height: CGFloat = 148
+    var showsBackdrop: Bool = true
 
     var body: some View {
-        SubtitleAppearancePreview(appearance: appearance, brightnessPercent: brightnessPercent)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        SubtitleAppearancePreview(
+            appearance: appearance,
+            brightnessPercent: brightnessPercent,
+            height: height,
+            showsBackdrop: showsBackdrop
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 #endif

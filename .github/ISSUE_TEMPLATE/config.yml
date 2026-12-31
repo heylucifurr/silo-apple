@@ -11,7 +11,7 @@ contact_links:
     about: Report it in silo-android.
   - name: Questions and setup help
     url: https://discord.gg/siloserver
-    about: Ask how to set up or use Silo in the Silo Discord.
+    about: Ask how to set up or use WeFlix in the WeFlix Discord.
   - name: Report a security vulnerability
     url: https://github.com/Silo-Server/silo-apple/security/advisories/new
     about: Report it privately. Do not open a public issue.

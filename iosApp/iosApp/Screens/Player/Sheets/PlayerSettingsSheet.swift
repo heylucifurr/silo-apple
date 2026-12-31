@@ -1,6 +1,6 @@
 import SwiftUI
 
-#if os(iOS)
+#if os(iOS) || os(macOS)
 /// `Stepper` with a trailing value label that commits on every step.
 private struct RangeSpinner<Value: Strideable>: View {
     let title: LocalizedStringResource
@@ -26,12 +26,12 @@ private struct RangeSpinner<Value: Strideable>: View {
     }
 }
 
-/// iOS in-player settings sheet, presented from `MobilePlayerControls`.
+/// In-player settings, presented from `MobilePlayerControls` on iOS and from
+/// the control bar's settings popover on the Mac.
 /// Changes apply immediately: each row writes one setting through the view
 /// model. Quality and subtitle appearance open sub-pages; the playback stats
 /// have one section, with the overlay switch and a page of every stat. tvOS
-/// uses `TVPlayerInfoHUD`; macOS uses the control bar's menus
-/// (`MacPlayerMenus`) and `MacPlaybackInfoView`.
+/// uses `TVPlayerInfoHUD`.
 struct PlayerSettingsSheet: View {
     let viewModel: PlayerViewModel
     let sleepTimer: SleepTimer
@@ -39,10 +39,15 @@ struct PlayerSettingsSheet: View {
     /// action because the overlay itself has no dismiss affordance — this row
     /// is both the on and the off switch. Nil hides the row.
     var statsOverlayVisible: Binding<Bool>?
-    /// Optional explicit dismissal handler used when embedded in a non-blocking
-    /// trailing inspector drawer (Open iPhone Duo / wide landscape), where
+    /// Explicit dismissal when embedded in a trailing inspector drawer, where
     /// `@Environment(\.dismiss)` would dismiss the parent player instead.
     var onDismiss: (() -> Void)? = nil
+    #if os(iOS)
+    var onRotate: (() -> Void)?
+    /// Nil hides the row: the live player has no touch lock.
+    var onLockTouches: (() -> Void)?
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -50,13 +55,27 @@ struct PlayerSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                #if os(iOS)
+                playbackSection
+                    .listRowInsets(verticalSizeClass == .compact
+                        ? EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+                        : nil)
+                videoSection
+                #else
                 videoSection
                 playbackSection
+                #endif
                 subtitlesSection
                 statsSection
             }
+            #if os(iOS)
+            .environment(\.defaultMinListRowHeight, 44)
+            .contentMargins(.top, verticalSizeClass == .compact ? 0 : nil, for: .scrollContent)
+            .navigationTitle(Text(.playerHudPlayback))
+            #else
             .navigationTitle(Text(.playerSettingsSheetTitle))
-            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .weFlixNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -76,20 +95,26 @@ struct PlayerSettingsSheet: View {
         .preferredColorScheme(.dark)
     }
 
-    private var videoSection: some View {
-        Section {
-            if viewModel.hasQualityChoice {
-                NavigationLink {
-                    qualityPage
+    @ViewBuilder
+    private var qualityRow: some View {
+        if viewModel.hasQualityChoice {
+            NavigationLink {
+                qualityPage
+            } label: {
+                LabeledContent {
+                    Text(activeQualityLabel)
                 } label: {
-                    LabeledContent {
-                        Text(activeQualityLabel)
-                    } label: {
-                        Text(.optionsQuality)
-                    }
+                    Text(.optionsQuality)
                 }
             }
+        }
+    }
 
+    private var videoSection: some View {
+        Section {
+            #if os(macOS)
+            qualityRow
+            #endif
             Picker(selection: Binding(
                 get: { viewModel.settings.videoGravity },
                 set: { newValue in
@@ -153,7 +178,7 @@ struct PlayerSettingsSheet: View {
             }
         }
         .navigationTitle(Text(.optionsQuality))
-        .navigationBarTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
     }
 
     @ViewBuilder
@@ -256,7 +281,7 @@ struct PlayerSettingsSheet: View {
                 .tint(.weFlixSwitchOn)
 
                 Toggle(isOn: Binding(
-                    get: { viewModel.settings.subtitleUsesDeviceAppearanceOverride },
+                    get: { viewModel.settings.subtitleUsesDeviceOverride },
                     set: { enabled in
                         Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
                     }
@@ -300,7 +325,7 @@ struct PlayerSettingsSheet: View {
                     textOpacityRow
                 }
 
-                Toggle(isOn: appearanceBoolBinding(\.textOutline)) {
+                Toggle(isOn: appearanceBoolBinding(\.hasOutline)) {
                     Text(.playerSubtitlesStyleTextOutline)
                 }
                 .tint(.weFlixSwitchOn)
@@ -312,7 +337,7 @@ struct PlayerSettingsSheet: View {
                 } label: {
                     Text(.playerSubtitlesStyleOutlineColor)
                 }
-                .disabled(!viewModel.settings.subtitleAppearance.textOutline)
+                .disabled(!viewModel.settings.subtitleAppearance.hasOutline)
             } header: {
                 Text(.playerSubtitlesStyleTextSection)
             }
@@ -357,7 +382,7 @@ struct PlayerSettingsSheet: View {
             .disabled(matchesSystem)
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
-        .navigationBarTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
     }
 
     private var subtitleBrightnessPage: some View {
@@ -379,19 +404,19 @@ struct PlayerSettingsSheet: View {
 
             Section {
                 Toggle(isOn: Binding(
-                    get: { viewModel.settings.subtitleUsesDeviceBrightnessOverride },
+                    get: { viewModel.settings.subtitleUsesDeviceOverride },
                     set: { enabled in
-                        Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+                        Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
                     }
                 )) {
                     Text(.playerSubtitlesOnlyOnThisDevice)
                 }
-                .tint(.siloSwitchOn)
+                .tint(.weFlixSwitchOn)
                 .disabled(matchesSystem)
             } footer: {
                 Text(matchesSystem
                      ? LocalizedStringResource.playerSubtitlesDeviceStyleNote
-                     : (viewModel.settings.subtitleUsesDeviceBrightnessOverride
+                     : (viewModel.settings.subtitleUsesDeviceOverride
                         ? .settingsSubtitlesBrightnessScopeDeviceOnly
                         : .settingsSubtitlesBrightnessScopeProfile))
             }
@@ -422,7 +447,7 @@ struct PlayerSettingsSheet: View {
             .disabled(matchesSystem)
         }
         .navigationTitle(Text(.playerSubtitlesBrightness))
-        .navigationBarTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
     }
 
     private func brightnessField(for range: SubtitleDynamicRange, label: String) -> some View {
@@ -461,33 +486,43 @@ struct PlayerSettingsSheet: View {
         }
     }
 
-    private static let speedOptions: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
-
     /// How the title plays: its speed, what follows it, and when to stop.
     private var playbackSection: some View {
         Section {
-            if !viewModel.isWatchPartyPlayback {
+            if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback {
                 Picker(selection: Binding(
-                    get: { Self.speedOptions.min(by: {
-                        abs($0 - viewModel.settings.playbackSpeed) < abs($1 - viewModel.settings.playbackSpeed)
-                    }) ?? 1.0 },
+                    get: { viewModel.effectivePlaybackSpeed },
                     set: { viewModel.setPlaybackSpeed($0) }
                 )) {
-                    ForEach(Self.speedOptions, id: \.self) { speed in
-                        Text(verbatim: LocaleFormat.rate(speed)).tag(speed)
+                    ForEach(viewModel.playbackSpeedChoices, id: \.self) { speed in
+                        Text(verbatim: PlaybackSpeedOptions.label(speed)).tag(speed)
                     }
                 } label: {
                     Text(.playerSettingsSpeed)
                 }
 
-                Toggle(isOn: Binding(
-                    get: { viewModel.settings.autoPlayNextEpisode },
-                    set: { viewModel.settings.setAutoPlayNextEpisode($0) }
-                )) {
-                    Text(.settingsControlAutoplay)
-                }
-                .tint(.weFlixSwitchOn)
+                #if os(macOS)
+                autoPlayRow
+                #endif
             }
+
+            #if os(iOS)
+            qualityRow
+            // Some of a channel's chapters have not aired yet.
+            if !viewModel.isLiveChannelPlayback, !viewModel.chapters.isEmpty, viewModel.canRequestSeek {
+                Menu {
+                    PlayerChapterMenuItems(viewModel: viewModel, onChoose: onDismiss)
+                } label: {
+                    Label {
+                        Text(.optionsChapters)
+                    } icon: {
+                        Image(systemName: "list.bullet")
+                    }
+                    .foregroundStyle(.white)
+                }
+                .menuOrder(.fixed)
+            }
+            #endif
 
             sleepTimerPicker
 
@@ -499,8 +534,52 @@ struct PlayerSettingsSheet: View {
                     Text(.playerSleepTimerRemaining)
                 }
             }
+
+            #if os(iOS)
+            if let onRotate {
+                Button(action: onRotate) {
+                    Label {
+                        Text(PlayerOrientationCoordinator.shared.nextPlayerOrientation.rotateToLabel)
+                    } icon: {
+                        Image(systemName: "rectangle.landscape.rotate")
+                    }
+                    .foregroundStyle(.white)
+                }
+                .accessibilityHint(Text(.playerOrientationRotateHint))
+                .accessibilityIdentifier("player.rotate")
+            }
+
+            if let onLockTouches {
+                Button(action: onLockTouches) {
+                    Label {
+                        Text(.playerControlsLockTouches)
+                    } icon: {
+                        Image(systemName: "lock.fill")
+                    }
+                    .foregroundStyle(.white)
+                }
+                .accessibilityIdentifier("player.touch-lock")
+            }
+
+            if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback { autoPlayRow }
+            #endif
         } header: {
+            #if os(macOS)
             Text(.playerHudPlayback)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var autoPlayRow: some View {
+        if viewModel.nextUpOffersAutoPlay {
+            Toggle(isOn: Binding(
+                get: { viewModel.settings.autoPlayNextEpisode },
+                set: { viewModel.setNextUpAutoPlayEnabled($0) }
+            )) {
+                Text(.settingsControlAutoplay)
+            }
+            .tint(.weFlixSwitchOn)
         }
     }
 
@@ -539,7 +618,7 @@ struct PlayerSettingsSheet: View {
             }
         }
         .navigationTitle(Text(.playerHudTechnicalDetails))
-        .navigationBarTitleDisplayMode(.inline)
+        .weFlixNavigationTitleDisplayMode(.inline)
     }
 
     @ViewBuilder

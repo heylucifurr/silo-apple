@@ -45,7 +45,7 @@ struct ProfileAvatarView: View {
     private var fallbackAvatar: some View {
         if let displayAvatar = displayAvatarText {
             Text(displayAvatar)
-                .font(.system(size: fontSize))
+                .font(.system(size: size * 0.45))
         } else if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Text(String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
                 .font(.system(size: size * 0.34, weight: .semibold))
@@ -67,12 +67,14 @@ struct ProfileAvatarView: View {
         return trimmedAvatar
     }
 
-    private var resolvedServerImageURL: String? {
-        ProfileAvatarResolver.serverResolvedImageURL(imageUrl)
+    private var resolvedImageURL: String? {
+        Self.resolvedImageURL(avatar: avatar, imageUrl: imageUrl)
     }
 
-    private var resolvedImageURL: String? {
-        if let serverURL = resolvedServerImageURL { return serverURL }
+    /// The picture to load for a profile: the server-resolved URL when there
+    /// is one, otherwise an image `avatar` value resolved on the client.
+    static func resolvedImageURL(avatar: String?, imageUrl: String?) -> String? {
+        if let serverURL = ProfileAvatarResolver.serverResolvedImageURL(imageUrl) { return serverURL }
 
         guard let trimmedAvatar = avatar?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmedAvatar.isEmpty,
@@ -81,9 +83,5 @@ struct ProfileAvatarView: View {
         }
 
         return ProfileAvatarResolver.imageURL(for: trimmedAvatar)
-    }
-
-    private var fontSize: CGFloat {
-        size * 0.45
     }
 }

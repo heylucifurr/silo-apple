@@ -22,7 +22,7 @@
 set -eu
 
 REPO=Silo-Server/silo-translations
-BASE_URL=${SILO_TRANSLATIONS_BASE_URL:-https://github.com/$REPO/releases/download}
+BASE_URL=${WEFLIX_TRANSLATIONS_BASE_URL:-https://github.com/$REPO/releases/download}
 
 die() { echo "sync-translations: $*" >&2; exit 1; }
 
@@ -31,7 +31,7 @@ sha256() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-root=${SILO_TRANSLATIONS_ROOT:-$(git rev-parse --show-toplevel)}
+root=${WEFLIX_TRANSLATIONS_ROOT:-$(git rev-parse --show-toplevel)}
 config=$root/.silo-translations
 platform='' version='' sha='' local=''
 

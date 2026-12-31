@@ -3,7 +3,7 @@ import Security
 import UIKit
 
 /// Restores the saved session once per launch, for whichever scene connects
-/// first: the phone's window or CarPlay, which can launch Silo with no
+/// first: the phone's window or CarPlay, which can launch WeFlix with no
 /// window at all.
 ///
 /// Restoring applies the profile launch policy, which cancels in-flight
@@ -74,16 +74,9 @@ final class SessionBootstrap {
     /// probe the keychain instead and wait for unlock only when it reports
     /// `errSecInteractionNotAllowed` (before first unlock after a reboot).
     static func waitForAfterFirstUnlockKeychain(
-        isKeychainLocked: @escaping @MainActor () -> Bool = { SessionBootstrap.isAccountStoreKeychainLocked() },
-        unlockNotifications: AsyncStream<Void>? = nil
+        isKeychainLocked: @escaping @MainActor () -> Bool = { SessionBootstrap.isAccountStoreKeychainLocked() }
     ) async {
         guard isKeychainLocked() else { return }
-        if let unlockNotifications {
-            for await _ in unlockNotifications {
-                if !isKeychainLocked() { return }
-            }
-            return
-        }
         // Observing starts before re-checking, so an unlock in between is seen.
         let unlocks = NotificationCenter.default.notifications(
             named: UIApplication.protectedDataDidBecomeAvailableNotification

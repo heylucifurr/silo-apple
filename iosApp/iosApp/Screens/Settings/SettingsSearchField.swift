@@ -33,8 +33,12 @@ struct SettingsSearchField: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(minHeight: 44)
-        .background(Color.weFlixGroupedCell, in: Capsule())
+        .frame(minHeight: 46)
+        .background(Color.weFlixSettingsGlass, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.weFlixSettingsGlassBorder, lineWidth: 1)
+        }
     }
 }
 #endif

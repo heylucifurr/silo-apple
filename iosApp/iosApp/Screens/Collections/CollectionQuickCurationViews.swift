@@ -1,15 +1,37 @@
 import SwiftUI
 
-// MARK: - Collection Pin & Placement Controls (iOS + tvOS)
+// MARK: - Collection Pin & Placement Controls
 
+extension View {
+    /// Reports a pin or share change that failed.
+    func collectionPlacementAlert(_ model: CollectionPlacementModel?) -> some View {
+        alert(
+            Text(.homeUpdateFailedTitle),
+            isPresented: Binding(
+                get: { model?.errorMessage != nil },
+                set: { if !$0 { model?.clearError() } }
+            )
+        ) {
+            if let model, model.hasFailedLoad {
+                Button(.commonRetry) {
+                    Task { await model.load() }
+                }
+            }
+            Button(.homeUpdateFailedOk, role: .cancel) {}
+        } message: {
+            if let error = model?.errorMessage {
+                Text(verbatim: error)
+            }
+        }
+    }
+}
+
+#if !os(tvOS)
 /// One-tap `Pin to Home` pill + `Where It Shows` menu shown right beside
 /// `Shuffle` on `CollectionDetailView` and `LibraryCollectionDetailView`.
+/// Apple TV has these in `TVCollectionPage`'s three-dot menu.
 struct CollectionPinActionBar: View {
     let collectionId: String
-    let title: String?
-    let isUserCollection: Bool
-    var sourceLibraryId: Int? = nil
-
     @State private var model: CollectionPlacementModel
     @State private var hapticCount = 0
     @Environment(\.locale) private var locale
@@ -21,9 +43,6 @@ struct CollectionPinActionBar: View {
         sourceLibraryId: Int? = nil
     ) {
         self.collectionId = collectionId
-        self.title = title
-        self.isUserCollection = isUserCollection
-        self.sourceLibraryId = sourceLibraryId
         _model = State(initialValue: CollectionPlacementModel(
             collectionId: collectionId,
             title: title,
@@ -33,58 +52,15 @@ struct CollectionPinActionBar: View {
     }
 
     var body: some View {
-        #if os(tvOS)
-        tvControls
+        controls
             .task(id: collectionId) { await model.load() }
-            .alert(
-                Text(.homeUpdateFailedTitle),
-                isPresented: Binding(
-                    get: { model.errorMessage != nil },
-                    set: { if !$0 { model.clearError() } }
-                )
-            ) {
-                if model.hasFailedLoad {
-                    Button(.commonRetry) {
-                        Task { await model.load() }
-                    }
-                }
-                Button(.homeUpdateFailedOk, role: .cancel) {}
-            } message: {
-                if let error = model.errorMessage {
-                    Text(verbatim: error)
-                }
-            }
-        #else
-        iosControls
-            .task(id: collectionId) { await model.load() }
-            .alert(
-                Text(.homeUpdateFailedTitle),
-                isPresented: Binding(
-                    get: { model.errorMessage != nil },
-                    set: { if !$0 { model.clearError() } }
-                )
-            ) {
-                if model.hasFailedLoad {
-                    Button(.commonRetry) {
-                        Task { await model.load() }
-                    }
-                }
-                Button(.homeUpdateFailedOk, role: .cancel) {}
-            } message: {
-                if let error = model.errorMessage {
-                    Text(verbatim: error)
-                }
-            }
+            .collectionPlacementAlert(model)
             #if os(iOS)
             .sensoryFeedback(.impact(weight: .light), trigger: hapticCount)
             #endif
-        #endif
     }
 
-    // MARK: - iOS / macOS
-
-    #if !os(tvOS)
-    private var iosControls: some View {
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
@@ -104,7 +80,7 @@ struct CollectionPinActionBar: View {
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(model.isPinnedOnHome ? Color.black : Color.siloOnSurface)
+                    .foregroundStyle(model.isPinnedOnHome ? Color.black : Color.weFlixOnSurface)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(
@@ -178,7 +154,7 @@ struct CollectionPinActionBar: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.siloOnSurface)
+                        .foregroundStyle(Color.weFlixOnSurface)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Color.white.opacity(0.12)))
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
@@ -199,7 +175,7 @@ struct CollectionPinActionBar: View {
                         Image(systemName: "exclamationmark.triangle")
                     }
                     .font(.caption)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.weFlixSecondaryText)
                     .lineLimit(2)
 
                     Button(.commonRetry) {
@@ -210,125 +186,13 @@ struct CollectionPinActionBar: View {
             }
         }
     }
-    #endif
-
-    // MARK: - tvOS
-
-    #if os(tvOS)
-    private var tvControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 16) {
-                Button {
-                    Task { await model.toggleHomePin() }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: model.isPinnedOnHome ? "pin.fill" : "pin")
-                            .font(.system(size: 20, weight: .semibold))
-                        Text(model.isPinnedOnHome ? .collectionsPinOnHome : .collectionsPinPinToHome)
-                            .font(.system(size: 22, weight: .semibold))
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.isLoading || !model.hasLoadedHome || model.isUpdatingHome)
-
-                TVCircleMenuButton(
-                    icon: "ellipsis",
-                    title: AppLanguage.string(.collectionsPinWhereItShows, locale: locale),
-                    accessibilityLabel: AppLanguage.string(.collectionsPinWhereItShows, locale: locale),
-                    items: {
-                        var items: [TVActionPopoverItem] = [
-                            TVActionPopoverItem(
-                                id: "home",
-                                title: AppLanguage.string(.tabHome, locale: locale),
-                                detail: AppLanguage.string(
-                                    model.isPinnedOnHome ? .collectionsPinPinnedOnHome : .collectionsPinNotOnHome,
-                                    locale: locale
-                                ),
-                                systemImage: "house",
-                                isSelected: model.isPinnedOnHome,
-                                isEnabled: !model.isLoading && model.hasLoadedHome && !model.isUpdatingHome
-                            ),
-                        ]
-                        if model.hasFailedLoad && !model.isLoading {
-                            items.append(TVActionPopoverItem(
-                                id: "retry",
-                                title: AppLanguage.string(.commonRetry, locale: locale),
-                                detail: model.loadErrorMessage,
-                                systemImage: "arrow.clockwise"
-                            ))
-                        }
-                    for placement in model.libraryPlacements {
-                        items.append(TVActionPopoverItem(
-                            id: "lib:\(placement.libraryId)",
-                            title: placement.libraryName,
-                            detail: placement.hasLoaded && placement.isPinned
-                                ? AppLanguage.string(.collectionsPinPinnedOnLibrary, locale: locale)
-                                : nil,
-                            systemImage: placement.hasLoaded ? "film.stack" : "exclamationmark.triangle",
-                            isSelected: placement.hasLoaded && placement.isPinned,
-                            isEnabled: !model.isLoading && placement.hasLoaded && !model.updatingLibraryIds.contains(placement.libraryId)
-                        ))
-                    }
-                    if model.isUserCollection && model.canToggleShare {
-                        items.append(TVActionPopoverItem(
-                            id: "share",
-                            title: AppLanguage.string(.collectionsPinShareWithProfilesTv, locale: locale),
-                            detail: AppLanguage.string(
-                                model.isShared ? .collectionsPinVisibleToHousehold : .collectionsPinOnlyThisProfile,
-                                locale: locale
-                            ),
-                            systemImage: "person.2",
-                            isSelected: model.isShared,
-                            isEnabled: !model.isLoading && !model.isUpdatingShare,
-                            startsSection: true
-                        ))
-                    }
-                    return items
-                },
-                    onSelect: { item in
-                        if item.id == "home" {
-                            Task { await model.toggleHomePin() }
-                        } else if item.id == "retry" {
-                            Task { await model.load() }
-                        } else if item.id == "share" {
-                            Task { await model.toggleShared() }
-                        } else if item.id.hasPrefix("lib:"),
-                                  let libId = Int(item.id.dropFirst(4)) {
-                            Task { await model.toggleLibraryPin(libraryId: libId) }
-                        }
-                    }
-                )
-            }
-
-            if let loadError = model.loadErrorMessage, !model.isLoading {
-                HStack(spacing: 12) {
-                    Label {
-                        Text(verbatim: loadError)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .lineLimit(2)
-
-                    Button(.commonRetry) {
-                        Task { await model.load() }
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-        }
-    }
-    #endif
 }
+#endif
 
 // MARK: - iOS Add to Collection Half-Sheet
 
 #if !os(tvOS)
 struct IOSAddToCollectionSheet: View {
-    let contentId: String
     let itemTitle: String?
 
     @State private var model: AddToCollectionModel
@@ -341,7 +205,6 @@ struct IOSAddToCollectionSheet: View {
     @Environment(\.locale) private var locale
 
     init(contentId: String, itemTitle: String? = nil) {
-        self.contentId = contentId
         self.itemTitle = itemTitle
         _model = State(initialValue: AddToCollectionModel(contentId: contentId))
     }
@@ -380,7 +243,7 @@ struct IOSAddToCollectionSheet: View {
                             if let error = model.errorMessage {
                                 Label(error, systemImage: "exclamationmark.triangle")
                                     .font(.footnote)
-                                    .foregroundStyle(Color.siloSecondaryText)
+                                    .foregroundStyle(Color.weFlixSecondaryText)
                             }
                             if needsRetry {
                                 HStack(spacing: 16) {
@@ -395,7 +258,7 @@ struct IOSAddToCollectionSheet: View {
                                             model.abandonUncertainCreations()
                                         }
                                         .font(.subheadline)
-                                        .foregroundStyle(Color.siloSecondaryText)
+                                        .foregroundStyle(Color.weFlixSecondaryText)
                                         .disabled(isFinishing || model.hasPendingMutations || model.isLoading)
                                     }
                                 }
@@ -417,7 +280,7 @@ struct IOSAddToCollectionSheet: View {
                             if model.hasLoaded {
                                 Text(.collectionsAddToEmptyBody)
                                     .font(.subheadline)
-                                    .foregroundStyle(Color.siloSecondaryText)
+                                    .foregroundStyle(Color.weFlixSecondaryText)
                             } else {
                                 Button(.commonRetry) {
                                     Task { await model.load() }
@@ -436,10 +299,10 @@ struct IOSAddToCollectionSheet: View {
                                     }
                                 }()
                                 let iconColor: Color = {
-                                    if isUnconfirmed { return .siloSecondaryText }
+                                    if isUnconfirmed { return .weFlixSecondaryText }
                                     switch entry.containsItem {
                                     case true?: return .green
-                                    case false?: return .siloSecondaryText
+                                    case false?: return .weFlixSecondaryText
                                     case nil: return .accentColor
                                     }
                                 }()
@@ -455,11 +318,11 @@ struct IOSAddToCollectionSheet: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(verbatim: entry.collection.name)
                                                 .font(.body.weight(.medium))
-                                                .foregroundStyle(Color.siloOnSurface)
+                                                .foregroundStyle(Color.weFlixOnSurface)
                                             if let count = entry.itemCount {
                                                 Text(.collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)))
                                                     .font(.caption)
-                                                    .foregroundStyle(Color.siloSecondaryText)
+                                                    .foregroundStyle(Color.weFlixSecondaryText)
                                             }
                                         }
 
@@ -496,7 +359,7 @@ struct IOSAddToCollectionSheet: View {
             #if os(macOS)
             .settingsListChrome()
             #else
-            .siloGroupedListStyle()
+            .weFlixGroupedListStyle()
             #endif
             .navigationTitle(Text(.collectionsAddToTitle))
             #if os(iOS)

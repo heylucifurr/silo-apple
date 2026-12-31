@@ -96,4 +96,46 @@ final class PrimaryMenuProjectionTests: XCTestCase {
              .app(.recommendations), .app(.calendar)]
         )
     }
+
+    #if os(iOS)
+    /// Leaving a library's own sidebar row must land on a tab the bar shows.
+    @MainActor
+    func testALibraryWithoutItsOwnTabOpensUnderItsMediaType() {
+        let bar = projectedMainTabDestinations(primaryMenu: menu, availableLibraries: libraries)
+        XCTAssertEqual(MainTabView.barRoot(forLibrary: 3, in: bar, libraries: libraries), .library(3))
+        XCTAssertEqual(MainTabView.barRoot(forLibrary: 1, in: bar, libraries: libraries), .libraryCategory(.movies))
+        XCTAssertNil(MainTabView.barRoot(forLibrary: 99, in: bar, libraries: libraries))
+    }
+
+    /// The bar trades Downloads for Requests, so an offline launch pushes it.
+    @MainActor
+    func testOfflineLaunchPushesDownloadsWithoutADownloadsTab() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        MainTabView.routeOfflineLaunch(on: router, opensTab: false)
+        XCTAssertEqual(router.activeDestinationID, .app(.home))
+        XCTAssertEqual(router.visiblePushedRoutes, [.downloads])
+    }
+    #endif
+
+    /// A Coming Soon card's state arrives as `anticipated_availability`, or as
+    /// text in `availability` from an older weflix server. A season-count
+    /// object in `availability` must not fail the card.
+    func testComingSoonStateDecodesFromEitherServerShape() throws {
+        func card(_ fields: String) throws -> SectionItem {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(
+                SectionItem.self,
+                from: Data(#"{"content_id":"movie-1","type":"movie","title":"T","item_source":null\#(fields)}"#.utf8)
+            )
+        }
+        XCTAssertTrue(try card(#","anticipated_availability":"unreleased""#).isComingSoon)
+        XCTAssertTrue(try card(#","availability":"released_unowned""#).isComingSoon)
+        XCTAssertFalse(try card(#","availability":{"seasons":3}"#).isComingSoon)
+        XCTAssertFalse(try card("").isComingSoon)
+        let owned = try card(#","availability":{"seasons":3},"anticipated_availability":"in_library""#)
+        XCTAssertFalse(owned.isComingSoon)
+        XCTAssertEqual(try JSONDecoder().decode(SectionItem.self, from: JSONEncoder().encode(owned)), owned)
+    }
 }

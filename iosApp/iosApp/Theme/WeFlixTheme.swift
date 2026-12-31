@@ -22,120 +22,50 @@ enum WeFlixTheme {
     static let cardCornerRadius: CGFloat = 14
     #endif
 
+    #if os(tvOS)
+    static let posterCornerRadius = cornerRadius
+    #else
+    static let posterCornerRadius: CGFloat = 10
+    #endif
+    static let stillCornerRadius: CGFloat = 12
+    static let cardBorderColor = Color.white.opacity(0.08)
+    static let cardBorderWidth: CGFloat = 0.5
+
     // MARK: - Top Bar
 
     /// Tap-target frame for chrome-free top-bar icon buttons (Search / Cast).
     /// The glyph stays small; the frame keeps a comfortable 44pt hit area and
     /// sets the rhythm for the evenly spaced top-right cluster.
     static let topBarIconHitSize: CGFloat = 44
-    /// Gap between top-bar action items (cast / search / profile).
-    static let topBarIconSpacing: CGFloat = 2
-
     #if os(macOS)
-    // MARK: - Sidebar (macOS)
+    // MARK: - Shared macOS chrome tokens
 
     /// Width range of the Mac sidebar column.
     static let macSidebarMinWidth: CGFloat = 240
     static let macSidebarIdealWidth: CGFloat = 260
     static let macSidebarMaxWidth: CGFloat = 280
-    /// Width of the WeFlix logo pinned above the sidebar rows.
-    static let macSidebarWordmarkWidth: CGFloat = 84
-    /// Letter spacing of the sidebar's caps group headings.
+    /// Letter spacing of caps group headings across sidebar and detail headers.
     static let macSidebarHeadingTracking: CGFloat = 1.5
     /// Diameter of the profile avatar in the sidebar's bottom row.
     static let macSidebarAvatarSize: CGFloat = 32
-    // MARK: - Featured hero (macOS)
-
-    /// Share of the window's height Home's featured hero takes, within
-    /// web's limits (`HERO_BANNER_SIZE`: 66vh, 380–760 px), so the next row
-    /// stays in view.
-    static let macHeroWindowFraction: CGFloat = 0.66
-    static let macHeroMinHeight: CGFloat = 380
-    static let macHeroMaxHeight: CGFloat = 760
-    /// Largest a title's logo artwork is drawn in the hero.
+    /// Largest a title's logo artwork is drawn in Mac Home and detail heroes.
     static let macHeroLogoWidth: CGFloat = 320
     static let macHeroLogoHeight: CGFloat = 110
-    /// Outline around the selected item in a row of chips.
-    static let macHeroSelectionRingWidth: CGFloat = 2
-    /// The hero's title when it is drawn as text.
-    static let macHeroTitleSize: CGFloat = 56
-    /// Widest the hero's title, metadata and synopsis column may grow.
-    static let macHeroTextWidth: CGFloat = 768
-    /// Widest the hero's synopsis may grow.
-    static let macHeroOverviewWidth: CGFloat = 672
-    static let macHeroOverviewBottomPadding: CGFloat = 28
-    /// Space under the hero's buttons.
-    static let macHeroContentBottomPadding: CGFloat = 64
-    /// Distance of the slideshow counter from the hero's trailing and
-    /// bottom edges.
-    static let macHeroIndicatorInset: CGFloat = 48
-    static let macHeroIndicatorBottomInset: CGFloat = 32
-    static let macHeroProgressRailWidth: CGFloat = 144
-    static let macHeroPauseButtonSize: CGFloat = 28
-    static let macHeroArrowSize: CGFloat = 36
-    /// Seconds a featured title stays up before the hero advances.
-    static let macHeroAdvanceSeconds: Double = 8
-    /// Seconds one title's backdrop takes to cross-fade into the next.
-    static let macHeroCrossFadeSeconds: Double = 1
-
-    /// The featured hero's height in a window `windowHeight` tall.
-    static func macHeroHeight(forWindowHeight windowHeight: CGFloat) -> CGFloat {
-        min(macHeroMaxHeight, max(macHeroMinHeight, windowHeight * macHeroWindowFraction))
-    }
-
-    // MARK: - Detail page (macOS)
-
-    /// Width of the poster beside a detail page's title and facts.
-    static let macDetailPosterWidth: CGFloat = 230
-    /// Widest the detail page's title, facts and synopsis column may grow.
-    static let macDetailTextWidth: CGFloat = 620
-    /// Space above the detail header's poster, clearing the window's title bar.
-    static let macDetailTopInset: CGFloat = 72
-    /// Where a detail page's details column would like to start, as a
-    /// fraction of the page's height, when the title has a backdrop. The
-    /// poster stays at `macDetailTopInset`.
-    static let macDetailColumnTopFraction: CGFloat = 0.2
-    /// The lowest the details column starts, for very tall windows.
-    static let macDetailColumnMaxTop: CGFloat = 240
-    /// Room the details column leaves below the header on the first screen:
-    /// a series' season posters, its episode heading, and the top of the
-    /// episode row.
-    static let macDetailBelowHeaderReserve: CGFloat = 370
-    /// How much slower than the page the detail backdrop scrolls away.
-    static let macDetailBackdropParallax: CGFloat = 0.3
-    /// Width of a season's poster card on a series detail page.
-    static let macSeasonCardWidth: CGFloat = 130
-    /// Dimming of the seasons that are not selected.
-    static let macSeasonUnselectedOpacity: Double = 0.75
-
-    /// Widest a settings page's column grows in a Mac window.
-    static let macSettingsColumnWidth: CGFloat = 860
-    /// Size of the monochrome switch on the Mac's settings pages.
-    static let macSettingsSwitchSize = CGSize(width: 34, height: 18)
-
-    /// Height of the soft fade below the scrolling header strip.
-    static let macPageChromeFadeLength: CGFloat = 32
     #endif
 
     // MARK: - Spacing
 
     #if os(tvOS)
-    /// Base spacing unit — scaled up for TV
     static let spacing: CGFloat = 24
-    /// Standard content padding
     static let padding: CGFloat = 48
-    /// Compact padding
     static let smallPadding: CGFloat = 16
     /// Large section spacing
     static let largePadding: CGFloat = 60
     /// Screen safe-area padding — tvOS always wants overscan
     static let safePadding: CGFloat = 80
     #else
-    /// Base spacing unit (12pt)
     static let spacing: CGFloat = 12
-    /// Standard content padding (16pt)
     static let padding: CGFloat = 16
-    /// Compact padding (8pt)
     static let smallPadding: CGFloat = 8
     /// Large section spacing (24pt)
     static let largePadding: CGFloat = 24
@@ -146,13 +76,10 @@ enum WeFlixTheme {
     // MARK: - Media Card Dimensions
 
     #if os(tvOS)
-    /// Poster card width in a media row
     static let posterCardWidth: CGFloat = 260
     /// Poster card height matching aspect ratio
     static let posterCardHeight: CGFloat = 390
-    /// Episode/thumbnail card width
     static let thumbnailCardWidth: CGFloat = 360
-    /// Episode/thumbnail card height
     static let thumbnailCardHeight: CGFloat = 200
     #elseif os(macOS)
     // Desktop cards sit between the phone and TV sizes: a phone-sized card
@@ -160,16 +87,14 @@ enum WeFlixTheme {
     // artwork is not cropped at the sides.
     static let posterCardWidth: CGFloat = 185
     static let posterCardHeight: CGFloat = 278
-    static let thumbnailCardWidth: CGFloat = 260
-    static let thumbnailCardHeight: CGFloat = 146
+    static let thumbnailCardWidth: CGFloat = 340
     #else
     // A true 2:3 at Home's poster size, so rows, grids, and collections all
     // show the whole poster at one shape. Grids shrink cards to fit three
-    // columns but keep the shape.
-    static let posterCardWidth: CGFloat = 132
-    static let posterCardHeight: CGFloat = 198
-    static let thumbnailCardWidth: CGFloat = 160
-    static let thumbnailCardHeight: CGFloat = 90
+    // columns on compact phones while keeping the shape.
+    static let posterCardWidth: CGFloat = 140
+    static let posterCardHeight: CGFloat = 210
+    static let thumbnailCardWidth: CGFloat = 256
     #endif
 
     // MARK: - Animation Durations
@@ -183,7 +108,6 @@ enum WeFlixTheme {
     /// Slow — image crossfades, content reveals (300ms)
     static let slowDuration: Double = 0.30
 
-    /// Standard spring animation
     static let springAnimation = Animation.spring(response: 0.35, dampingFraction: 0.85)
 
     #if os(tvOS)
@@ -196,7 +120,6 @@ enum WeFlixTheme {
         static let safeAreaX: CGFloat = 88
         /// Top bar offset from the screen's top edge — `safeArea.top`.
         static let barTopInset: CGFloat = 56
-        /// Top bar row height.
         static let barHeight: CGFloat = 64
         /// Gap between tab capsules in the bar's center cluster.
         static let tabSpacing: CGFloat = 8
@@ -229,7 +152,7 @@ enum WeFlixTheme {
         static let dropdownCornerRadius: CGFloat = 22
         static let dropdownPadding: CGFloat = 14
         static let dropdownRowTextSize: CGFloat = 22
-        static let dropdownHeaderSize: CGFloat = 14
+        static let dropdownHeaderSize: CGFloat = 19
         /// Panel top offset — anchored just under the bar.
         static let dropdownTopInset: CGFloat = 132
 
@@ -267,7 +190,6 @@ enum WeFlixTheme {
         static let flyoutRowPaddingHorizontal: CGFloat = 16
         static let flyoutRowPaddingVertical: CGFloat = 13
         static let flyoutRowCornerRadius: CGFloat = 12
-        static let flyoutHeaderSize: CGFloat = 13
         static let flyoutOpenDuration: Double = 0.16
         /// Rest debounce before the flyout follows focus to a new library
         /// row (§5.3) — rolling the list never thrashes the flyout.
@@ -286,31 +208,21 @@ enum WeFlixTheme {
         /// hero covers — so the rows band keeps its position below it.
         static let heroHeightFraction: CGFloat = 0.56
 
-        /// Marquee block bottom inset — Home scale. On a 1080p tvOS canvas,
+        /// Marquee block bottom inset. On a 1080p tvOS canvas,
         /// this lands the marquee's bottom edge at the midpoint so the lower
         /// half can hold the focused row plus a peek of the next row.
         static let marqueeBottomInsetHome: CGFloat = 540
-        /// Marquee block bottom inset — library (compact) scale. Matched to
-        /// Home so the Skyline feed keeps a consistent 50/50 marquee-to-row
-        /// split across Home and library landings.
-        static let marqueeBottomInsetLibrary: CGFloat = 540
         /// Marquee content block width.
         static let marqueeContentWidth: CGFloat = 880
         static let marqueeTitleSizeHome: CGFloat = 84
-        static let marqueeTitleSizeLibrary: CGFloat = 66
         static let marqueeMetaSizeHome: CGFloat = 20
-        static let marqueeMetaSizeLibrary: CGFloat = 19
         static let marqueeSynopsisSize: CGFloat = 22
         /// Synopsis column cap (§4.1) — narrower than the content block.
         static let marqueeSynopsisMaxWidth: CGFloat = 780
-        /// Cached server logo art caps in the marquee title slot. With
-        /// the row stack owning the lower half of the screen, Home affords
-        /// the full §5.4 cap; the library scale stays tighter because the
-        /// pill row eats into its band. While a logo is shown the synopsis
-        /// drops a line, like a wrapped title.
+        /// Cached server logo art caps in the marquee title slot. While a
+        /// logo is shown the synopsis drops a line, like a wrapped title.
         static let marqueeLogoMaxWidth: CGFloat = 880
         static let marqueeLogoMaxHeightHome: CGFloat = 200
-        static let marqueeLogoMaxHeightLibrary: CGFloat = 150
         /// Codec/HDR badge chip label size (§4.1).
         static let marqueeBadgeSize: CGFloat = 15
         /// Focus must rest this long before the backdrop swaps and uncached

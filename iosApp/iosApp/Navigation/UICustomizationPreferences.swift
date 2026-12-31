@@ -58,86 +58,6 @@ extension CardPresentationPreference: Codable {
     }
 }
 
-// MARK: - Transport
-
-protocol UICustomizationTransport: AnyObject, Sendable {
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-}
-
-extension UICustomizationTransport {
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult {
-        .serverUpgradeRequired
-    }
-
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        throw URLError(.unsupportedURL)
-    }
-}
-
-final class WeFlixUICustomizationTransport: UICustomizationTransport {
-    private let api: WeFlixAPI
-
-    init(api: WeFlixAPI = .shared) {
-        self.api = api
-    }
-
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult {
-        await api.getContractCapabilities(requestIdentity: requestIdentity)
-    }
-
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse {
-        try await api.getEffectiveValues(
-            keys: keys,
-            requestIdentity: requestIdentity
-        )
-    }
-
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.putValue(key: key, scope: scope, value: value, requestIdentity: requestIdentity)
-    }
-
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.deleteValue(key: key, scope: scope, requestIdentity: requestIdentity)
-    }
-}
-
 enum UICustomizationCapabilityState: Equatable, Sendable {
     case checking
     case supported
@@ -189,6 +109,9 @@ final class UICustomizationPreferences {
     private var storedPrimaryMenu: PrimaryMenuPreference?
     private var storedShortcuts: NavigationShortcutsPreference = .empty
     private var storedPrimaryMenuSource: SettingSource?
+    /// What the server last answered or accepted, for discarding a held
+    /// change while the server is out of reach. Never read to send anything.
+    @ObservationIgnored private var serverCard: ServerCard?
     private(set) var isSaving = false
     private(set) var syncErrorMessage: String?
     private(set) var capabilityState: UICustomizationCapabilityState = .checking
@@ -218,9 +141,11 @@ final class UICustomizationPreferences {
     var capabilityMessage: String? { capabilityState.userMessage }
 
     @ObservationIgnored private let defaults: SharedDefaults
-    @ObservationIgnored private let transport: UICustomizationTransport
+    @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let cacheKey: @MainActor () -> String?
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     @ObservationIgnored private var localMutationRevision = 0
     @ObservationIgnored private var saveTail: Task<Void, Never>?
@@ -246,9 +171,6 @@ final class UICustomizationPreferences {
             if saveTail == tail { return }
         }
     }
-
-    /// Whether a backoff timer will resend failed writes. Read by tests.
-    var hasArmedOutboxRetry: Bool { outboxRetryTask != nil }
 
     private struct InFlightRefresh {
         let cacheKey: String?
@@ -276,15 +198,23 @@ final class UICustomizationPreferences {
         /// same value keeps it.
         let operationId: String
         var retry = OutboxRetryState()
+        /// Whether a legacy `profile_device` override must be cleared ONLY
+        /// after this replacement family write succeeds.
+        var clearsDeviceOverride = false
 
         private enum CodingKeys: String, CodingKey {
-            case value, operationId, retry
+            case value, operationId, retry, clearsDeviceOverride
             case legacyMutationId = "mutationId"
         }
 
-        init(value: SettingJSONValue, operationId: String = UUID().uuidString) {
+        init(
+            value: SettingJSONValue,
+            operationId: String = UUID().uuidString,
+            clearsDeviceOverride: Bool = false
+        ) {
             self.value = value
             self.operationId = operationId
+            self.clearsDeviceOverride = clearsDeviceOverride
         }
 
         init(from decoder: Decoder) throws {
@@ -294,6 +224,7 @@ final class UICustomizationPreferences {
                 ?? container.decodeIfPresent(String.self, forKey: .legacyMutationId)
                 ?? UUID().uuidString
             retry = try container.decodeIfPresent(OutboxRetryState.self, forKey: .retry) ?? OutboxRetryState()
+            clearsDeviceOverride = try container.decodeIfPresent(Bool.self, forKey: .clearsDeviceOverride) ?? false
         }
 
         func encode(to encoder: Encoder) throws {
@@ -301,6 +232,9 @@ final class UICustomizationPreferences {
             try container.encode(value, forKey: .value)
             try container.encode(operationId, forKey: .operationId)
             try container.encode(retry, forKey: .retry)
+            if clearsDeviceOverride {
+                try container.encode(clearsDeviceOverride, forKey: .clearsDeviceOverride)
+            }
         }
     }
 
@@ -310,12 +244,6 @@ final class UICustomizationPreferences {
         /// clearing a newer same-scope reset that still needs to be replayed.
         let operationId: String
         var retry = OutboxRetryState()
-
-        private enum CodingKeys: String, CodingKey {
-            case scope
-            case operationId
-            case retry
-        }
 
         init(scope: SettingScope, operationId: String = UUID().uuidString) {
             self.scope = scope
@@ -339,6 +267,11 @@ final class UICustomizationPreferences {
         }
     }
 
+    private struct ServerCard: Codable {
+        let presentation: CardPresentationPreference
+        let source: SettingSource
+    }
+
     /// Caches written before the menu settings were dropped also carry menu
     /// and shortcut members; decoding ignores them.
     private struct Cache: Codable {
@@ -347,6 +280,7 @@ final class UICustomizationPreferences {
         let primaryMenu: PrimaryMenuPreference?
         let primaryMenuSource: SettingSource?
         let shortcuts: NavigationShortcutsPreference?
+        let serverCard: ServerCard?
         let supportProjection: UICustomizationSupportProjection?
         let pendingSyncWrites: [String: PendingSyncWrite]?
         let pendingDeletes: [String: PendingDelete]?
@@ -354,9 +288,9 @@ final class UICustomizationPreferences {
 
     init(
         defaults: SharedDefaults = .shared,
-        transport: UICustomizationTransport = WeFlixUICustomizationTransport(),
+        transport: ScopedSettingTransport = WeFlixSettingTransport(),
         cacheKey: @escaping @MainActor () -> String? = UICustomizationPreferences.activeCacheKey,
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = UICustomizationPreferences.activeRequestIdentity,
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile,
         initialCapabilityState: UICustomizationCapabilityState = .checking,
         writeRetryPolicy: SettingWriteRetryPolicy = .default
     ) {
@@ -467,6 +401,11 @@ final class UICustomizationPreferences {
                 }
                 decodedEveryValue = applyEffectiveValue(row, for: key) && decodedEveryValue
             }
+            // A held change stays on screen; a discard goes back to this.
+            if heldKeys.contains(.uiCardPresentation), let row = values[.uiCardPresentation],
+               let presentation = try? row.value.decoded(as: CardPresentationPreference.self) {
+                serverCard = ServerCard(presentation: presentation, source: row.source)
+            }
 
             if decodedEveryValue {
                 clearReconciledSyncErrors()
@@ -483,18 +422,26 @@ final class UICustomizationPreferences {
     }
 
     func setCardPresentation(_ value: CardPresentationPreference) {
-        guard !cardPresentationUsesDeviceOverride,
-              let context = operationContext() else { return }
+        guard let context = operationContext() else { return }
+        let deviceDeleteIdentity = Self.deleteIdentity(key: .uiCardPresentation, scope: .profileDevice)
+        let hadPendingDeviceDelete = pendingDeletes.removeValue(forKey: deviceDeleteIdentity) != nil
+        let clearsStaleDeviceOverride = cardPresentationUsesDeviceOverride
+            || hadPendingDeviceDelete
+            || (pendingSyncWrites[SettingKey.uiCardPresentation.rawValue]?.clearsDeviceOverride == true)
         localMutationRevision += 1
         storedCardPresentation = value
         storedCardPresentationSource = .scope(.profileClient)
         pendingDeletes.removeValue(
             forKey: Self.deleteIdentity(key: .uiCardPresentation, scope: .profileClient)
         )
+        // Defer deleting any stale per-device row until this family write
+        // succeeds, so a failed or refused family write never wipes the
+        // legacy device override.
         persist(
             key: .uiCardPresentation,
             scope: .profileClient,
             value: value,
+            clearsDeviceOverride: clearsStaleDeviceOverride,
             context: context
         )
     }
@@ -547,79 +494,25 @@ final class UICustomizationPreferences {
     var cardPresentationUsesDeviceOverride: Bool {
         cardPresentationSource == .scope(.profileDevice)
     }
-    var cardPresentationUsesFamilyOverride: Bool {
-        cardPresentationSource == .scope(.profileClient)
-    }
-    var hasDeviceOverrides: Bool {
-        primaryMenuUsesDeviceOverride || cardPresentationUsesDeviceOverride
-    }
 
-    /// Clear the higher-precedence per-device row so the family-scoped
-    /// controls can truthfully represent and sync the effective value again.
-    func useFamilySettings() {
-        guard let context = operationContext() else { return }
-        if primaryMenuUsesDeviceOverride {
-            scheduleDelete(
-                key: .navPrimaryMenu,
-                scope: .profileDevice,
-                context: context
-            )
-        }
-        if cardPresentationUsesDeviceOverride {
-            scheduleDelete(
-                key: .uiCardPresentation,
-                scope: .profileDevice,
-                context: context
-            )
-        }
-        let deletes = saveTail
-        Task { @MainActor [weak self] in
-            await deletes?.value
-            guard let self,
-                  self.contextIsCurrent(context),
-                  self.syncErrorsByKey.isEmpty else { return }
-            await self.refresh(force: true)
-        }
-    }
-
-    /// Remove this family's explicit card row so resolution falls through to
-    /// the profile-wide value or the contract default. This is distinct from
-    /// clearing an older per-device row, which only exposes the family row.
-    func resetCardPresentationToInherited() {
-        guard let context = operationContext() else { return }
-        localMutationRevision += 1
-        pendingSyncWrites.removeValue(forKey: SettingKey.uiCardPresentation.rawValue)
-        storedCardPresentationSource = nil
-        scheduleDelete(
-            key: .uiCardPresentation,
-            scope: .profileClient,
-            context: context
-        )
-        let delete = saveTail
-        Task { @MainActor [weak self] in
-            await delete?.value
-            guard let self,
-                  self.contextIsCurrent(context),
-                  self.syncErrorsByKey[SettingKey.uiCardPresentation.rawValue] == nil else { return }
-            await self.refresh(force: true)
-        }
-    }
-
-    @discardableResult
     private func persist<T: Encodable>(
         key: SettingKey,
         scope: SettingScopeIdentity,
         value: T,
+        clearsDeviceOverride: Bool = false,
         context: OperationContext
-    ) -> Bool {
+    ) {
         let encodedValue: SettingJSONValue
         do {
             encodedValue = try SettingJSONValue.encoding(value)
         } catch {
             setSyncError(Self.message(for: error), for: key)
-            return false
+            return
         }
-        let pendingWrite = PendingSyncWrite(value: encodedValue)
+        let pendingWrite = PendingSyncWrite(
+            value: encodedValue,
+            clearsDeviceOverride: clearsDeviceOverride
+        )
         pendingSyncWrites[key.rawValue] = pendingWrite
         saveCache(for: context.cacheKey)
         enqueuePersist(
@@ -628,7 +521,6 @@ final class UICustomizationPreferences {
             write: pendingWrite,
             context: context
         )
-        return true
     }
 
     private func enqueuePersist(
@@ -654,9 +546,25 @@ final class UICustomizationPreferences {
                     requestIdentity: context.requestIdentity
                 )
                 guard contextIsCurrent(context) else { return }
-                if pendingSyncWrites[key.rawValue]?.operationId == write.operationId {
+                // A device override still hides this value until it is cleared.
+                if key == .uiCardPresentation, !write.clearsDeviceOverride,
+                   let presentation = try? write.value.decoded(as: CardPresentationPreference.self) {
+                    serverCard = ServerCard(presentation: presentation, source: .scope(scope.scope))
+                }
+                let isLatest = pendingSyncWrites[key.rawValue]?.operationId == write.operationId
+                if isLatest {
                     pendingSyncWrites.removeValue(forKey: key.rawValue)
-                    saveCache(for: context.cacheKey)
+                    if write.clearsDeviceOverride {
+                        // Now that the replacement family write succeeded,
+                        // clear the stale device override so it takes effect.
+                        scheduleDelete(
+                            key: key,
+                            scope: .profileDevice,
+                            context: context
+                        )
+                    } else {
+                        saveCache(for: context.cacheKey)
+                    }
                 }
                 setSyncError(nil, for: key)
             } catch {
@@ -674,9 +582,12 @@ final class UICustomizationPreferences {
                     if !held { scheduleOutboxRetry(context: context) }
                 case .release:
                     // A definite refusal: sending the same value again cannot
-                    // land. Release it; the next refresh repaints the server's
-                    // value.
+                    // land. Release it without touching any legacy device
+                    // override; the next refresh repaints the server's value.
                     pendingSyncWrites.removeValue(forKey: key.rawValue)
+                    if current.clearsDeviceOverride && key == .uiCardPresentation {
+                        storedCardPresentationSource = .scope(.profileDevice)
+                    }
                     saveCache(for: context.cacheKey)
                     setSyncError(Self.message(for: error), for: key)
                 case .ownerChanged, .waitForCondition:
@@ -695,9 +606,6 @@ final class UICustomizationPreferences {
         scope: SettingScopeIdentity,
         context: OperationContext
     ) {
-        if scope.scope == .profileClient {
-            pendingSyncWrites.removeValue(forKey: key.rawValue)
-        }
         let pendingDelete = PendingDelete(scope: scope.scope)
         pendingDeletes[Self.deleteIdentity(key: key, scope: scope.scope)] = pendingDelete
         saveCache(for: context.cacheKey)
@@ -724,6 +632,11 @@ final class UICustomizationPreferences {
             guard let self else { return }
             defer { self.completeSave() }
             guard contextIsCurrent(context) else { return }
+            // Never delete a legacy per-device override while a replacement
+            // family write for the same key is still unsettled in the outbox.
+            if scope.scope == .profileDevice, pendingSyncWrites[key.rawValue] != nil {
+                return
+            }
             do {
                 try await transport.deleteValue(
                     key: key,
@@ -766,6 +679,19 @@ final class UICustomizationPreferences {
                         }
                     case .release:
                         pendingDeletes.removeValue(forKey: identity)
+                        if scope.scope == .profileDevice {
+                            // The refused clear leaves the old device value in
+                            // front of the new family choice. Keep its source
+                            // even when this read fails so the next edit retries.
+                            storedCardPresentationSource = .scope(.profileDevice)
+                            saveCache(for: context.cacheKey)
+                            let revision = localMutationRevision
+                            let response = try? await transport.effectiveValues(
+                                keys: [key], requestIdentity: context.requestIdentity
+                            )
+                            guard contextIsCurrent(context), localMutationRevision == revision else { return }
+                            if let row = response?.byKey[key] { applyEffectiveValue(row, for: key) }
+                        }
                         saveCache(for: context.cacheKey)
                     case .ownerChanged, .waitForCondition:
                         break
@@ -797,6 +723,16 @@ final class UICustomizationPreferences {
             return
         }
 
+        // If a newer profile_client write is queued for the same key, finish
+        // the delete without overwriting the pending write's optimistic value.
+        if pendingSyncWrites[key.rawValue] != nil {
+            pendingDeletes.removeValue(forKey: identity)
+            saveCache(for: context.cacheKey)
+            return
+        }
+
+        let mutationRevision = localMutationRevision
+
         do {
             let response = try await transport.effectiveValues(
                 keys: [key],
@@ -804,6 +740,13 @@ final class UICustomizationPreferences {
             )
             guard contextIsCurrent(context),
                   pendingDeletes[identity]?.operationId == pendingDelete.operationId else { return }
+            if localMutationRevision != mutationRevision || pendingSyncWrites[key.rawValue] != nil {
+                // A newer edit now owns the displayed value; retire the
+                // accepted delete without clobbering UI/cache with stale data.
+                pendingDeletes.removeValue(forKey: identity)
+                saveCache(for: context.cacheKey)
+                return
+            }
             guard let row = response.byKey[key] else {
                 setSyncError(Self.missingEffectiveValueMessage, for: key)
                 return
@@ -814,6 +757,11 @@ final class UICustomizationPreferences {
         } catch {
             guard contextIsCurrent(context),
                   pendingDeletes[identity]?.operationId == pendingDelete.operationId else { return }
+            if localMutationRevision != mutationRevision || pendingSyncWrites[key.rawValue] != nil {
+                pendingDeletes.removeValue(forKey: identity)
+                saveCache(for: context.cacheKey)
+                return
+            }
             setSyncError(Self.message(for: error), for: key)
         }
     }
@@ -830,6 +778,7 @@ final class UICustomizationPreferences {
             switch key {
             case .uiCardPresentation:
                 let presentation = try row.value.decoded(as: CardPresentationPreference.self)
+                serverCard = ServerCard(presentation: presentation, source: row.source)
                 storedCardPresentation = presentation
                 storedCardPresentationSource = row.source
             case .navPrimaryMenu:
@@ -882,7 +831,7 @@ final class UICustomizationPreferences {
         )
         // Held changes are sent only by retryHeldChanges().
         guard enqueueOutbox(context: context, where: { _, retry in !retry.isHeld }) else { return true }
-        await saveTail?.value
+        await waitForPendingSaves()
         guard refreshIsCurrent(sequence, mutationRevision, targetCacheKey, requestIdentity) else { return false }
         return pendingSyncWrites.values.allSatisfy(\.retry.isHeld)
             && pendingDeletes.values.allSatisfy(\.retry.isHeld)
@@ -894,8 +843,9 @@ final class UICustomizationPreferences {
         case delete(String)
     }
 
-    /// Queue every outbox entry `include` accepts, deletes first, then value
-    /// writes. Returns whether anything was queued.
+    /// Queue every outbox entry `include` accepts: family deletes first, then
+    /// family value writes, then device-override deletes so a replacement
+    /// family write always runs before any legacy device override is cleared.
     @discardableResult
     private func enqueueOutbox(
         context: OperationContext,
@@ -903,6 +853,8 @@ final class UICustomizationPreferences {
     ) -> Bool {
         let deletes = pendingDeletes.sorted(by: { $0.key < $1.key })
             .filter { include(.delete($0.key), $0.value.retry) }
+        let clientDeletes = deletes.filter { $0.value.scope != .profileDevice }
+        let deviceDeletes = deletes.filter { $0.value.scope == .profileDevice }
         let pending = Self.keys.compactMap { key -> (SettingKey, SettingScopeIdentity, PendingSyncWrite)? in
             guard let write = pendingSyncWrites[key.rawValue], include(.value(key.rawValue), write.retry),
                   let scope = Self.writeScope(for: key) else { return nil }
@@ -910,7 +862,7 @@ final class UICustomizationPreferences {
         }
         guard !deletes.isEmpty || !pending.isEmpty else { return false }
 
-        for (identity, delete) in deletes {
+        for (identity, delete) in clientDeletes {
             guard let key = Self.deleteKey(identity),
                   let scope = delete.scopeIdentity else { continue }
             enqueueDelete(
@@ -925,6 +877,16 @@ final class UICustomizationPreferences {
                 key: key,
                 scope: scope,
                 write: write,
+                context: context
+            )
+        }
+        for (identity, delete) in deviceDeletes {
+            guard let key = Self.deleteKey(identity),
+                  let scope = delete.scopeIdentity else { continue }
+            enqueueDelete(
+                key: key,
+                scope: scope,
+                pendingDelete: delete,
                 context: context
             )
         }
@@ -964,9 +926,14 @@ final class UICustomizationPreferences {
     }
 
     /// "Try Again": send every held change once more with a fresh retry
-    /// budget.
-    func retryHeldChanges() {
-        guard let context = operationContext() else { return }
+    /// budget. Checks a server that could not be checked before again first;
+    /// without an answer the changes stay held.
+    func retryHeldChanges() async {
+        let owner = loadedCacheKey
+        if !allowsEditing { await refresh() }
+        guard let context = operationContext(), context.cacheKey == owner else { return }
+        // A refresh that read the server before this must not paint over it.
+        localMutationRevision += 1
         var released = Set<OutboxEntry>()
         for (key, var write) in pendingSyncWrites where write.retry.isHeld {
             write.retry = OutboxRetryState()
@@ -988,7 +955,7 @@ final class UICustomizationPreferences {
     /// "Discard Held Change": forget every held change and repaint what the
     /// server holds. Nothing is sent.
     func discardHeldChanges() async {
-        guard let targetCacheKey = cacheKey() else { return }
+        guard let targetCacheKey = cacheKey(), targetCacheKey == loadedCacheKey else { return }
         for (key, write) in pendingSyncWrites where write.retry.isHeld {
             pendingSyncWrites.removeValue(forKey: key)
             if let settingKey = SettingKey(rawValue: key) { setSyncError(nil, for: settingKey) }
@@ -996,6 +963,13 @@ final class UICustomizationPreferences {
         for (identity, delete) in pendingDeletes where delete.retry.isHeld {
             pendingDeletes.removeValue(forKey: identity)
             if let key = Self.deleteKey(identity) { setSyncError(nil, for: key) }
+        }
+        // The refresh below paints nothing while the server is out of reach,
+        // which is usually why the change was held. Without a last answer the
+        // default shows until the server gives one.
+        if pendingSyncWrites.isEmpty, pendingDeletes.isEmpty {
+            storedCardPresentation = serverCard?.presentation ?? .standard
+            storedCardPresentationSource = serverCard?.source
         }
         saveCache(for: targetCacheKey)
         updateSyncErrorMessage()
@@ -1040,6 +1014,7 @@ final class UICustomizationPreferences {
         storedPrimaryMenu = cached?.primaryMenu
         storedPrimaryMenuSource = cached?.primaryMenuSource
         storedShortcuts = cached?.shortcuts ?? .empty
+        serverCard = cached?.serverCard
         supportProjection = cached?.supportProjection ?? .unknown
         // Keep only queued writes for keys this client still syncs; a cache
         // written by an older or newer build can name others.
@@ -1064,6 +1039,7 @@ final class UICustomizationPreferences {
                 primaryMenu: storedPrimaryMenu,
                 primaryMenuSource: storedPrimaryMenuSource,
                 shortcuts: storedShortcuts,
+                serverCard: serverCard,
                 supportProjection: supportProjection,
                 pendingSyncWrites: pendingSyncWrites.isEmpty ? nil : pendingSyncWrites,
                 pendingDeletes: pendingDeletes.isEmpty ? nil : pendingDeletes
@@ -1102,15 +1078,20 @@ final class UICustomizationPreferences {
             ?? Self.keys.lazy.compactMap { self.syncErrorsByKey[$0.rawValue] }.first
     }
 
+    /// Nil until the active identity's own outbox is loaded: the one still in
+    /// memory after an account switch belongs to the account that was left.
     private func operationContext() -> OperationContext? {
         guard allowsEditing,
-              let targetCacheKey = cacheKey(),
+              let targetCacheKey = cacheKey(), targetCacheKey == loadedCacheKey,
               let identity = capturedIdentity(for: targetCacheKey) else { return nil }
         return OperationContext(cacheKey: targetCacheKey, requestIdentity: identity)
     }
 
+    /// Also false while another account's outbox is loaded, so a retry timer
+    /// can't send that account's changes for this one.
     private func contextIsCurrent(_ context: OperationContext) -> Bool {
         cacheKey() == context.cacheKey
+            && loadedCacheKey == context.cacheKey
             && capturedIdentity(for: context.cacheKey) == context.requestIdentity
     }
 
@@ -1138,12 +1119,8 @@ final class UICustomizationPreferences {
     /// The active identity's cache key, after the legacy owner takes over
     /// the cache (and its outbox) saved before accounts.
     private static func activeCacheKey() -> String? {
-        guard let identity = activeRequestIdentity() else { return nil }
+        guard let identity = HTTPRequestIdentity.activeProfile() else { return nil }
         return identity.adoptedAccountScopedKey(cachePrefix, suffix: identity.clientFamily, defaults: .shared)
-    }
-
-    private static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 
     nonisolated static let cachePrefix = "weFlix.uiCustomization"

@@ -1,37 +1,5 @@
 import Foundation
 
-protocol AdvisoryAgePreferenceTransport: AnyObject, Sendable {
-    func contractCapabilities(requestIdentity: HTTPRequestIdentity) async -> SettingsCapabilitiesResult
-    func effectiveValue(requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse
-    func putValue(_ enabled: Bool, requestIdentity: HTTPRequestIdentity) async throws
-}
-
-final class WeFlixAdvisoryAgePreferenceTransport: AdvisoryAgePreferenceTransport {
-    private let api: WeFlixAPI
-
-    init(api: WeFlixAPI = .shared) { self.api = api }
-
-    func contractCapabilities(requestIdentity: HTTPRequestIdentity) async -> SettingsCapabilitiesResult {
-        await api.getContractCapabilities(requestIdentity: requestIdentity)
-    }
-
-    func effectiveValue(requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
-        try await api.getEffectiveValues(
-            keys: [.catalogShowAdvisoryAge],
-            requestIdentity: requestIdentity
-        )
-    }
-
-    func putValue(_ enabled: Bool, requestIdentity: HTTPRequestIdentity) async throws {
-        try await api.putValue(
-            key: .catalogShowAdvisoryAge,
-            scope: .profile,
-            value: .bool(enabled),
-            requestIdentity: requestIdentity
-        )
-    }
-}
-
 /// Profile-scoped display choice for advisory ages on item detail.
 ///
 /// The server sends advisory metadata independently of this setting. Matching
@@ -47,14 +15,23 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     static let shared = AdvisoryAgePreferenceStore()
 
     @Published private(set) var showsAdvisoryAge = false
-    /// True once the server supports the setting and this profile's value has
-    /// been read, so the toggle never shows a value the app doesn't know.
-    @Published private(set) var isSupported = false
+    /// A failed refresh keeps the last confirmed value visible for this profile.
+    private enum Access { case hidden, readOnly, editable }
+    @Published private var access: Access = .hidden
+    var isSupported: Bool {
+        access != .hidden || (self === Self.shared && SessionConfiguration.shared.layout.advisorySettings == true)
+    }
+    var canEdit: Bool { access == .editable && !isSaving && owner == requestIdentity() }
     @Published private(set) var isSaving = false
-    @Published private(set) var writeError: String?
+    /// Why the last save failed, until the next one starts.
+    @Published private var writeFailure: SettingsAPIError?
+    /// Built when it is read, so it and the switch's name in it follow a
+    /// language change.
+    var writeError: LocalizedStringResource? { writeFailure.map(Self.writeFailureMessage(for:)) }
 
-    private let transport: AdvisoryAgePreferenceTransport
+    private let transport: ProfileScopedSettingTransport
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
+    private var owner: HTTPRequestIdentity?
     private var hasHydrated = false
     private var hydrationTask: Task<Void, Never>?
     private var generation: UInt = 0
@@ -68,16 +45,16 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     private var confirmedValue = false
 
     init(
-        transport: AdvisoryAgePreferenceTransport = WeFlixAdvisoryAgePreferenceTransport(),
+        transport: ProfileScopedSettingTransport = WeFlixSettingTransport(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? =
-            AdvisoryAgePreferenceStore.activeRequestIdentity
+            HTTPRequestIdentity.activeProfile
     ) {
         self.transport = transport
         self.requestIdentity = requestIdentity
     }
 
     func hydrateIfNeeded() async {
-        guard !hasHydrated else { return }
+        guard !hasHydrated || owner != requestIdentity() else { return }
         await refresh()
     }
 
@@ -88,19 +65,32 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         hasHydrated = false
     }
 
+    private var remoteRevision: UInt = 0
+
+    func invalidateRead() {
+        remoteRevision &+= 1
+        markStale()
+    }
+
     func refresh() async {
+        let identity = requestIdentity()
+        if owner != nil && owner != identity { clear() }
+        guard let identity else { return }
+        owner = identity
+        let currentGeneration = generation
+
         // Join a read in flight, and read again once it finishes if the value
         // was marked stale before or while it ran.
         while let hydrationTask {
             let taskStaleMark = hydrationStaleMark
             await hydrationTask.value
-            if taskStaleMark == staleMarks { return }
+            guard taskStaleMark != staleMarks,
+                  canApply(generation: currentGeneration, identity: identity) else { return }
         }
-        guard let identity = requestIdentity() else { return }
 
-        let currentGeneration = generation
         let mutationRevision = localMutationRevision
         let staleMark = staleMarks
+        let revision = remoteRevision
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -110,40 +100,42 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             }
 
             let capabilities = await self.transport.contractCapabilities(requestIdentity: identity)
-            guard self.canApply(generation: currentGeneration, identity: identity) else { return }
+            guard self.remoteRevision == revision, self.canApply(generation: currentGeneration, identity: identity) else { return }
 
+            let value: Bool?
             switch capabilities {
             case .available(let contract) where contract.supports(.catalogShowAdvisoryAge):
-                break
+                let response = try? await self.transport.effectiveValues(
+                    keys: [.catalogShowAdvisoryAge], requestIdentity: identity
+                )
+                value = response?.value(for: .catalogShowAdvisoryAge)?.value.boolValue
             case .available, .serverUpgradeRequired:
                 guard self.localMutationRevision == mutationRevision else { return }
-                self.isSupported = false
+                if self === Self.shared { SessionConfiguration.shared.record { $0.advisorySettings = false } }
+                self.access = .hidden
                 self.showsAdvisoryAge = false
                 self.confirmedValue = false
                 self.hasHydrated = self.staleMarks == staleMark
                 return
             case .unavailable, .failed:
-                // Not a verdict about the server's version: keep the last
-                // answer and retry on the next read.
-                return
+                value = nil
             }
 
-            do {
-                let response = try await self.transport.effectiveValue(requestIdentity: identity)
-                // A write that succeeded while this read ran is newer than its answer.
-                guard self.canApply(generation: currentGeneration, identity: identity),
-                      self.localMutationRevision == mutationRevision else { return }
-                let value = response.value(for: .catalogShowAdvisoryAge)?.value.boolValue == true
-                self.confirmedValue = value
-                self.isSupported = true
-                self.hasHydrated = self.staleMarks == staleMark
-                // A save still in flight keeps showing the choice; if it fails,
-                // it rolls back to this answer.
-                if !self.isSaving {
-                    self.showsAdvisoryAge = value
-                }
-            } catch {
-                // Keep the last answer. The next read retries.
+            // A write that succeeded while this read ran is newer than its answer.
+            guard self.remoteRevision == revision, self.canApply(generation: currentGeneration, identity: identity),
+                  self.localMutationRevision == mutationRevision else { return }
+            guard let value else {
+                if self.isSupported { self.access = .readOnly }
+                self.hasHydrated = false
+                return
+            }
+            if self === Self.shared { SessionConfiguration.shared.record { $0.advisorySettings = true } }
+            self.confirmedValue = value
+            self.access = .editable
+            self.hasHydrated = self.staleMarks == staleMark
+            // A pending save keeps showing its choice and rolls back to this value on failure.
+            if !self.isSaving {
+                self.showsAdvisoryAge = value
             }
         }
         hydrationTask = task
@@ -154,9 +146,9 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     /// Shows the choice at once and saves it at profile scope. A failed save
     /// rolls back to the last confirmed value and sets ``writeError``.
     func setShowsAdvisoryAge(_ enabled: Bool) async {
-        guard isSupported, !isSaving, let identity = requestIdentity() else { return }
+        guard canEdit, let identity = owner else { return }
         let currentGeneration = generation
-        writeError = nil
+        writeFailure = nil
         showsAdvisoryAge = enabled
         isSaving = true
         defer {
@@ -165,15 +157,17 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             }
         }
         do {
-            try await transport.putValue(enabled, requestIdentity: identity)
+            try await transport.putProfileValue(
+                key: .catalogShowAdvisoryAge, value: .bool(enabled), requestIdentity: identity
+            )
             guard canApply(generation: currentGeneration, identity: identity) else { return }
             localMutationRevision &+= 1
             confirmedValue = enabled
-            hasHydrated = true
+            hasHydrated = access == .editable
         } catch {
             guard canApply(generation: currentGeneration, identity: identity) else { return }
             showsAdvisoryAge = confirmedValue
-            writeError = Self.writeFailureMessage(for: error)
+            writeFailure = SettingsAPIError.from(error)
             // A save that timed out may still have landed; the next read
             // reconciles it.
             markStale()
@@ -186,9 +180,10 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         hydrationTask = nil
         showsAdvisoryAge = false
         confirmedValue = false
-        isSupported = false
+        access = .hidden
+        owner = nil
         isSaving = false
-        writeError = nil
+        writeFailure = nil
         hasHydrated = false
     }
 
@@ -196,18 +191,15 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         !Task.isCancelled && self.generation == generation && requestIdentity() == identity
     }
 
-    static func writeFailureMessage(for error: Error) -> String {
-        switch SettingsAPIError.from(error) {
+    private static func writeFailureMessage(for failure: SettingsAPIError) -> LocalizedStringResource {
+        let setting = AppLanguage.string(.settingsGeneralShowAdvisoryAge)
+        switch failure {
         case .transport:
-            return "Couldn't save Show Advisory Age. Check the connection and try again."
+            return .settingsAdvisoryAgeSaveConnection(setting)
         case .serverUpgradeRequired, .unknownSetting:
-            return "This server can't save Show Advisory Age."
+            return .settingsAdvisoryAgeSaveUnsupported(setting)
         default:
-            return "The server didn't save Show Advisory Age. Try again."
+            return .settingsAdvisoryAgeSaveRejected(setting)
         }
-    }
-
-    private static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 }

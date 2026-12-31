@@ -6,21 +6,7 @@
 //  fake `LivePlaybackControls` + `LiveSubtitleSink` seams and a manually-fired
 //  clock. No libass, no websocket, no player.
 //
-//  Transitions under test (spec Data flow (e)):
-//    beginPreparing → snapshot selection, pause if playing, show "Preparing…",
-//                     arm the 30s timer.
-//    pre-start safety timeout
-//                   → resume if we paused + retract the notice; the job stays
-//                     active for the poller handoff or a late started.
-//    started        → install + select the live track, re-arm the 30s timer.
-//                     If no beginPreparing ran first, started performs that
-//                     same snapshot/pause/notice setup itself.
-//    first cues     → feed cues, cancel the timer, resume (playhead-first).
-//    cue safety timeout
-//                   → resume + fail out + restore selection.
-//    completed      → register the persisted track, close the live track.
-//    failed         → close the live track, restore the prior selection,
-//                     resume if we paused.
+//  LiveSubtitleCoordinator.swift lists the transitions under test.
 //
 
 import XCTest
@@ -222,7 +208,7 @@ final class LiveSubtitleCoordinatorTests: XCTestCase {
     }
 
     func testEmptyFirstBatchDoesNotResume() {
-        let (coordinator, controls, sink, clock) = makeCoordinator(isPlaying: true, priorSelection: nil)
+        let (coordinator, controls, _, clock) = makeCoordinator(isPlaying: true, priorSelection: nil)
         coordinator.handle(started("ai-7"))
 
         // An empty-cues progress frame must not trip the resume; the timer

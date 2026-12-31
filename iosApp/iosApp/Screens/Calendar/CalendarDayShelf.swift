@@ -67,7 +67,7 @@ struct CalendarDayShelf: View {
 
     private var shelfContent: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: HorizontalMediaRailLayout.cardAlignment, spacing: cardSpacing) {
+            LazyHStack(alignment: .top, spacing: cardSpacing) {
                 ForEach(events) { event in
                     CalendarEventCard(
                         event: event,
@@ -120,32 +120,16 @@ struct CalendarDayShelf: View {
         #endif
     }
 
-    // MARK: - Metrics
-
-    private var rowVerticalSpacing: CGFloat {
-        #if os(tvOS)
-        return 20
-        #else
-        return WeFlixTheme.smallPadding
-        #endif
-    }
-
-    private var cardSpacing: CGFloat {
-        #if os(tvOS)
-        return 40
-        #else
-        return WeFlixTheme.spacing
-        #endif
-    }
-
-    /// Vertical breathing room so the tvOS focus lift doesn't clip.
-    private var verticalCardPadding: CGFloat {
-        #if os(tvOS)
-        return 24
-        #else
-        return 0
-        #endif
-    }
+    #if os(tvOS)
+    private var rowVerticalSpacing: CGFloat { 20 }
+    private var cardSpacing: CGFloat { 40 }
+    /// Room for the tvOS focus lift.
+    private var verticalCardPadding: CGFloat { 24 }
+    #else
+    private var rowVerticalSpacing: CGFloat { WeFlixTheme.smallPadding }
+    private var cardSpacing: CGFloat { WeFlixTheme.spacing }
+    private var verticalCardPadding: CGFloat { 0 }
+    #endif
 }
 
 #if os(tvOS)

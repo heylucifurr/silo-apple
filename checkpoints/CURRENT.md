@@ -1,5 +1,31 @@
 # Current work
 
+## Sync with upstream Silo-Server/silo-apple (2026-12-31)
+
+`claude/project-thread-ci8t6q` merges `upstream/main` (`c4ade201`, 143 commits since
+`66a39467`) onto `Development` (`8e0ddeb3`). `Development` stays put until Luther has
+tested the build.
+
+- **The December sync had dropped custom work.** `49ea4cbf` took upstream's side of the
+  Home hero wiring, the menu-driven tab bar, the media-type library roots, the Downloads
+  row and the older pairing service names, and left names that would not compile. This
+  merge therefore uses `c0b0a899` (the last tree built on a Mac) as the fork's side of
+  `iosApp/`, against its own base `3d4d7d1f`, and `Development` for everything else.
+- **Method.** Replay the rebrand's token map on the base and on upstream, then run a
+  normal three-way merge. About 40 real conflicts remain instead of several hundred.
+- **Upstream's new shell is adopted.** Each tab owns its navigation stack and the system
+  draws the toolbars. The tab bar still follows the server's `nav.primary_menu`
+  (`projectedMainTabDestinations`) with the bundled icons, plus Requests. Pages without a
+  tab (Downloads, Calendar, Live TV) open from the profile menu.
+- **Coming Soon.** Cards read `anticipated_availability` first and still accept the older
+  text in `availability`. The season-count object that upstream now sends there no longer
+  fails the row.
+- **Verified on Linux:** a syntax parse of every changed Swift file, the plists, and
+  `scripts/ci` tests. `check-catalog-text.py` still reports the fork's own English text in
+  the hero files, as before.
+- **Needs a Mac:** `xcodegen generate`, the iOS build, `WeFlixTests`, a look at the app,
+  and the TestFlight upload.
+
 ## Sync with upstream Silo-Server/silo-apple (2026-12-08)
 
 `development-sync` (`49ea4cbf`) merges `upstream/main` (`66a39467`, 66 commits since the

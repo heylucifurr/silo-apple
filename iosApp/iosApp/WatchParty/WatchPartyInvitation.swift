@@ -12,11 +12,11 @@ struct WatchPartyInvitation: Equatable, Sendable {
     let joinToken: String
 
     init?(url: URL) {
-        // Watch Party shipped after the Silo rename, so only this build's
-        // scheme and the `silo://` spelling a current server sends name an
+        // Watch Party shipped after the WeFlix rename, so only this build's
+        // scheme and the `weflix://` spelling a current server sends name an
         // invitation. `continuum://` predates the feature and is not one.
         let scheme = url.scheme?.lowercased()
-        if scheme == WeFlixURLScheme.current || scheme == WeFlixURLScheme.legacySilo {
+        if scheme == WeFlixURLScheme.current || scheme == WeFlixURLScheme.legacyWeFlix {
             self.init(appURL: url)
         } else {
             self.init(webURL: url)

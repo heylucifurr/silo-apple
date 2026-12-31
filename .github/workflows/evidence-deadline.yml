@@ -2,7 +2,7 @@ name: Evidence deadline
 
 # Closes contributors' pull requests that still have no evidence 24 hours after
 # they open, as CONTRIBUTING.md describes. The rules live in silo-server's
-# reusable-evidence-deadline.yml, which every Silo app repository calls.
+# reusable-evidence-deadline.yml, which every WeFlix app repository calls.
 
 on:
   schedule:

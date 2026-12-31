@@ -2,7 +2,7 @@
 
 Native Apple clients for the [Silo](https://github.com/Silo-Server/silo-server) self-hosted media server.
 
-This repo builds iOS, tvOS, and the early macOS target. It preserves the existing Apple bundle IDs, keychain groups, and signing IDs for TestFlight and install continuity, but user-facing names, docs, and server references now use Silo.
+This repo builds iOS, tvOS, and the early macOS target.
 
 ## Download
 
@@ -36,6 +36,20 @@ To try fixes and features before they reach the App Store, join the beta:
   <img src="project-images/app-store/apple-tv/04-profiles.jpg" width="400" alt="tvOS profile picker" />
 </p>
 
+## Watch Party
+
+Enable Watch Party under Extra Features in Settings. On Apple TV open
+Settings > Server. On Mac open Settings > General. Open your profile menu
+to host a party or join with a code. On Mac the profile is at the bottom
+of the sidebar.
+
+When the host picks a series, the picker focuses the suggested episode.
+Continue Together uses shared progress and Continue Watching shows the
+current profile’s picks. With a compatible server and players, a ten second
+countdown lets everyone load the next episode. The host can play now,
+cancel, change titles or choose to wait between episodes. The Everyone
+playback setting also lets guests seek and skip intros and recaps.
+
 ## Layout
 
 - `iosApp/iosApp/` - shared SwiftUI app code for iOS, tvOS, and macOS
@@ -44,14 +58,14 @@ To try fixes and features before they reach the App Store, join the beta:
 - `iosApp/Resources/` - shared Apple resources
 - `iosApp/Signing/` - checked-in signing defaults plus local override sample
 - `iosApp/project.yml` - XcodeGen project source of truth
-- `fastlane/` - iOS/tvOS release automation
+- `fastlane/` - iOS, tvOS, and macOS release automation
 - `docs/tvos-player/` - Apple TV playback notes
 
 ## Prerequisites
 
 - Xcode 26+
 - `xcodegen`
-- Ruby 3.2 with Bundler for release automation
+- Ruby 3.3 (see `.ruby-version`) with Bundler for release automation
 - A running Silo server for local auth, browsing, and playback validation
 
 ## Build
@@ -140,21 +154,19 @@ Fastlane lanes are defined in `fastlane/Fastfile`. All Apple IDs, team IDs, sign
 
 ## Contributing
 
-Right now, the most helpful way to contribute is a clear, accurate issue. We
-implement and review changes through our own workflow, and pull request volume
-has outgrown what we can review carefully, so a good issue usually helps us
-more than a pull request.
+We accept pull requests from maintainers and eligible contributors. Contributors
+need a previous pull request merged in a Silo repository or a maintainer’s
+invitation.
+
+Bug fixes do not require a new issue. Describe the problem and how you verified
+the fix in the pull request. Link an existing issue if one covers the bug.
 
 Feature ideas go in
 [Discussions → Ideas](https://github.com/Silo-Server/silo-apple/discussions/categories/ideas),
 not issues.
 
-Pull requests are still welcome from contributors who've had one merged in a
-Silo repository, or when a maintainer asks for one; a feature pull request also
-needs an issue in this repository that a maintainer has labeled `accepted`.
-Other pull requests are closed automatically without review; when a maintainer
-asked for one, they reopen it. [CONTRIBUTING.md](CONTRIBUTING.md) explains what
-makes an issue useful.
+For feature submissions, see [contributor eligibility](CONTRIBUTING.md#contributor-eligibility).
+If you want to report a bug, see [how to write a useful issue](CONTRIBUTING.md#write-a-useful-issue).
 
 ## License & Trademarks
 

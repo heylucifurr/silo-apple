@@ -21,7 +21,6 @@ extension RequestStatusTint {
 /// chromatic element is the current segment, matching the status dot.
 struct RequestStageTrack: View {
     let progress: RequestProgress
-    var height: CGFloat = RequestStageTrack.defaultHeight
 
     var body: some View {
         HStack(spacing: height) {
@@ -41,7 +40,7 @@ struct RequestStageTrack: View {
         return Color.white.opacity(0.14)
     }
 
-    static var defaultHeight: CGFloat {
+    private var height: CGFloat {
         #if os(tvOS)
         6
         #else
@@ -72,21 +71,13 @@ struct RequestStatusLabel: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var dotSize: CGFloat {
-        #if os(tvOS)
-        10
-        #else
-        6
-        #endif
-    }
-
-    private var dotSpacing: CGFloat {
-        #if os(tvOS)
-        10
-        #else
-        5
-        #endif
-    }
+    #if os(tvOS)
+    private var dotSize: CGFloat { 10 }
+    private var dotSpacing: CGFloat { 10 }
+    #else
+    private var dotSize: CGFloat { 6 }
+    private var dotSpacing: CGFloat { 5 }
+    #endif
 }
 
 /// Corner badge for discovery posters whose title is already requested or
@@ -94,7 +85,6 @@ struct RequestStatusLabel: View {
 /// filled status circle, pinned bottom-trailing.
 struct RequestPosterBadge: View {
     let state: RequestDisplayState
-    var size: CGFloat = RequestPosterBadge.defaultSize
 
     var body: some View {
         if let symbol {
@@ -118,7 +108,7 @@ struct RequestPosterBadge: View {
         }
     }
 
-    static var defaultSize: CGFloat {
+    private var size: CGFloat {
         #if os(tvOS)
         36
         #else

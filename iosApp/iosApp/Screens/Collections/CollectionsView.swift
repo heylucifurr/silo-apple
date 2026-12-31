@@ -50,7 +50,7 @@ struct CollectionsView: View {
         .weFlixNavigationTitleDisplayMode(.large)
         .toolbar {
             #if os(macOS)
-            if viewModel.canManageGroups {
+            if viewModel.showsGroupControl {
                 ToolbarItem {
                     Button {
                         viewModel.pendingGroupAction = .create
@@ -58,6 +58,7 @@ struct CollectionsView: View {
                         Image(systemName: "folder.badge.plus")
                             .foregroundColor(.weFlixPrimary)
                     }
+                    .disabled(!viewModel.canManageGroups)
                 }
             }
             ToolbarItem {
@@ -69,7 +70,7 @@ struct CollectionsView: View {
                 }
             }
             #else
-            if viewModel.canManageGroups {
+            if viewModel.showsGroupControl {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         viewModel.pendingGroupAction = .create
@@ -77,6 +78,7 @@ struct CollectionsView: View {
                         Image(systemName: "folder.badge.plus")
                             .foregroundColor(.weFlixPrimary)
                     }
+                    .disabled(!viewModel.canManageGroups)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -497,7 +499,6 @@ private class LibraryCollectionsViewModel {
     /// a single anonymous section synthesized from a flat response.
     var sections: [LibraryCollectionSection] = []
     var isLoading = false
-    var isRefreshing = false
     var error: ErrorState?
 
     var isEmpty: Bool { sections.allSatisfy { $0.collections.isEmpty } }
@@ -508,11 +509,7 @@ private class LibraryCollectionsViewModel {
            let cached: [LibraryCollectionSection] = ResponseCache.shared.get(key) {
             sections = cached
         }
-        if sections.isEmpty {
-            isLoading = true
-        } else {
-            isRefreshing = true
-        }
+        isLoading = sections.isEmpty
         error = nil
 
         do {
@@ -527,7 +524,6 @@ private class LibraryCollectionsViewModel {
         }
 
         isLoading = false
-        isRefreshing = false
     }
 }
 
@@ -535,7 +531,7 @@ struct LibraryCollectionsView: View {
     let libraryId: Int
     var mediaScope: LibraryVideoScope? = nil
 
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
     @State private var viewModel = LibraryCollectionsViewModel()
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
@@ -544,20 +540,27 @@ struct LibraryCollectionsView: View {
     @Environment(\.verticalSizeClass) private var vSize
     @Environment(\.locale) private var locale
 
-    private var columns: [GridItem] {
-        if let fit = widePhonePosterFit {
-            return fit.columns
-        }
-        if usesThreeColumnPhoneLayout {
-            return Array(
-                repeating: GridItem(.flexible(), spacing: 8),
-                count: 3
-            )
-        }
-        return AdaptiveColumns.posters(
-            for: hSize,
-            posterSize: uiCustomization.cardPresentation.posterSize
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var metrics: BrowseGridMetrics {
+        BrowseGridMetrics.resolve(
+            containerWidth: gridWidth,
+            horizontalSizeClass: hSize,
+            verticalSizeClass: vSize,
+            dynamicTypeSize: dynamicTypeSize,
+            posterSize: uiCustomization.cardPresentation.posterSize,
+            forcesThreeColumnsOnPhone: true
         )
+    }
+    #endif
+
+    private var columns: [GridItem] {
+        #if os(iOS)
+        metrics.columns
+        #else
+        AdaptiveColumns.posters(for: hSize, posterSize: uiCustomization.cardPresentation.posterSize)
+        #endif
     }
 
     var body: some View {
@@ -592,7 +595,7 @@ struct LibraryCollectionsView: View {
         }
         .refreshable {
             await viewModel.loadCollections(libraryId: libraryId)
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
     }
 
@@ -644,33 +647,12 @@ struct LibraryCollectionsView: View {
         }
     }
 
-    private var usesThreeColumnPhoneLayout: Bool {
-        #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone
-        #else
-        false
-        #endif
-    }
-
-    /// A phone window too wide for three-up cards (the iPhone Duo's inner
-    /// display) fills the row with more columns.
-    private var widePhonePosterFit: AdaptiveColumns.PosterGridFit? {
-        guard usesThreeColumnPhoneLayout else { return nil }
-        return AdaptiveColumns.widePhonePosterFit(
-            containerWidth: gridWidth,
-            posterSize: uiCustomization.cardPresentation.posterSize,
-            verticalSizeClass: vSize
-        )
-    }
-
     private var libraryCollectionCardWidthOverride: CGFloat? {
-        if let fit = widePhonePosterFit { return fit.cardWidth }
-        guard usesThreeColumnPhoneLayout else { return nil }
-        return AdaptiveColumns.fittedPosterWidth(
-            containerWidth: gridWidth,
-            columnCount: 3,
-            spacing: 8
-        )
+        #if os(iOS)
+        metrics.cardWidth
+        #else
+        nil
+        #endif
     }
 }
 
@@ -694,44 +676,54 @@ struct LibraryCollectionCard: View {
 
     /// The poster's size at `width`, as the card draws and decodes it.
     static func artworkSize(width: CGFloat) -> CGSize {
-        CGSize(width: width, height: width * (WeFlixTheme.posterCardHeight / WeFlixTheme.posterCardWidth))
+        MediaCardAspect.poster.artworkSize(width: width)
     }
 
     var body: some View {
+        #if os(tvOS)
         VStack(alignment: .leading, spacing: 4) {
-            ZStack(alignment: .bottomTrailing) {
-                poster
-
-                if showItemCount {
-                    Text(countLabel)
-                        .font(.weFlixSmall)
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.65))
-                        .clipShape(Capsule())
-                        .padding(8)
-                }
-            }
-            .frame(width: cardWidth, height: cardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: WeFlixTheme.smallCornerRadius))
-
-            Text(collection.name)
-                .font(.weFlixCaption)
-                .foregroundStyle(Color.weFlixOnSurface)
-                #if os(iOS)
-                // One line, like the 2:3 cards in the other iOS grids.
-                .lineLimit(1)
-                #else
-                .lineLimit(2, reservesSpace: true)
-                #endif
-
-            Text(typeLabel)
-                .font(.weFlixSmall)
-                .foregroundStyle(Color.weFlixSecondaryText)
-                .lineLimit(1)
+            artwork
+            Text(collection.name).font(.weFlixCardTitle).lineLimit(1)
+            metadata
         }
         .frame(width: cardWidth, alignment: .leading)
+        #else
+        PosterCardLayout(title: collection.name, width: cardWidth) {
+            artwork
+        } metadata: {
+            metadata
+        }
+        #endif
+    }
+
+    private var artwork: some View {
+        ZStack(alignment: .bottomTrailing) {
+            poster
+
+            if showItemCount {
+                Text(countLabel)
+                    .font(.weFlixSmall)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.65))
+                    .clipShape(Capsule())
+                    .padding(8)
+            }
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .clipShape(RoundedRectangle(cornerRadius: WeFlixTheme.posterCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: WeFlixTheme.posterCornerRadius, style: .continuous)
+                .stroke(WeFlixTheme.cardBorderColor, lineWidth: WeFlixTheme.cardBorderWidth)
+        )
+    }
+
+    private var metadata: some View {
+        Text(typeLabel)
+            .font(.weFlixCardMetadata)
+            .foregroundStyle(Color.weFlixSecondaryText)
+            .lineLimit(1)
     }
 
     @ViewBuilder
@@ -795,6 +787,14 @@ struct LibraryCollectionDetailView: View {
 
     var body: some View {
         Group {
+            #if os(tvOS)
+            if viewModel.items.isEmpty, let error = viewModel.error {
+                ErrorView(state: error, onRetry: { Task { await loadItems(reset: true) } })
+                    .weFlixPageBackground()
+            } else {
+                tvContent.id("\(collectionId)-\(libraryId)")
+            }
+            #else
             if !viewModel.items.isEmpty {
                 content
             } else if let error = viewModel.error {
@@ -808,16 +808,19 @@ struct LibraryCollectionDetailView: View {
                     subtitle: AppLanguage.string(.collectionsEmptyItemsBody, locale: locale)
                 )
             }
+            #endif
         }
+        #if !os(tvOS)
         .weFlixPageBackground()
+        .navigationTitle(title.map { Text($0) } ?? Text(.collectionsCollection))
+        .weFlixNavigationTitleDisplayMode(.large)
+        #endif
         // Collection items can live in other libraries, and a library-scoped
         // item read 404s for those. Keep cards and play actions unscoped, like
         // the web client.
         .environment(\.browseLibraryId, nil)
-        .navigationTitle(title.map { Text($0) } ?? Text(.collectionsCollection))
-        .weFlixNavigationTitleDisplayMode(.large)
         .task(id: "\(libraryId)-\(collectionId)-\(mediaScope?.rawValue ?? "all")-\(kind?.rawValue ?? "regular")") {
-            await loadItems(reset: true)
+            await loadItems(reset: true, keepsLaterPages: true)
         }
         .shuffleFailureAlert(shuffleLauncher)
         .refreshable {
@@ -829,11 +832,44 @@ struct LibraryCollectionDetailView: View {
             guard kind == .userCollections, (note.object as? String) == collectionId else { return }
             Task { await loadItems(reset: true) }
         }
-        #if os(tvOS)
-        .tvActionPopoverHost()
-        #endif
     }
 
+    /// A profile's collection listed on a library page is pinned from its own page.
+    private var isPinnable: Bool { kind == nil || kind == .regular }
+
+    #if os(tvOS)
+    private var tvContent: some View {
+        TVCollectionPage(
+            title: title,
+            countText: CollectionCount.text(
+                loaded: viewModel.items.count, total: viewModel.totalItems, hasMore: viewModel.hasMore, locale: locale
+            ),
+            items: viewModel.items,
+            isEmpty: viewModel.items.isEmpty && !viewModel.isLoading && !viewModel.hasMore,
+            emptySubtitle: AppLanguage.string(.collectionsEmptyItemsBody, locale: locale),
+            shuffle: offersShuffle
+                ? .init(isStarting: shuffleLauncher.isStarting) {
+                    shuffleLauncher.start(ShuffleScopeRequest(kind: shuffleKind, id: collectionId), router: router)
+                }
+                : nil,
+            offersPlacement: isPinnable,
+            placement: CollectionPlacementModel(
+                collectionId: collectionId, title: title, isUserCollection: !isPinnable, sourceLibraryId: libraryId
+            )
+        ) {
+            TVCatalogGrid(
+                items: viewModel.items,
+                isLoading: viewModel.isLoading,
+                hasMore: viewModel.hasMore,
+                onItemTap: { item in
+                    router.navigate(to: .itemDetail(browseItem: item))
+                },
+                onNearEnd: { _ in Task { await loadMoreIfNeeded() } },
+                cardWidth: TVCollectionLayout.cardWidth
+            )
+        }
+    }
+    #else
     private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: WeFlixTheme.padding) {
@@ -843,7 +879,7 @@ struct LibraryCollectionDetailView: View {
                             shuffleLauncher.start(ShuffleScopeRequest(kind: shuffleKind, id: collectionId), router: router)
                         }
                     }
-                    if kind == nil || kind == .regular {
+                    if isPinnable {
                         CollectionPinActionBar(
                             collectionId: collectionId,
                             title: title,
@@ -856,10 +892,6 @@ struct LibraryCollectionDetailView: View {
                         .font(.weFlixCaption)
                         .foregroundColor(.weFlixSecondaryText)
                 }
-                #if os(tvOS)
-                // Up from any grid column reaches Shuffle & Pin to Home.
-                .focusSection()
-                #endif
 
                 CatalogGrid(
                     items: viewModel.items,
@@ -887,14 +919,16 @@ struct LibraryCollectionDetailView: View {
         let count = viewModel.totalItems ?? viewModel.items.count
         return .collectionsItemCount(count: count, LocaleFormat.integer(count))
     }
+    #endif
 
     private func loadMoreIfNeeded() async {
         guard viewModel.hasMore, !viewModel.isLoading else { return }
         await loadItems(reset: false)
     }
 
-    private func loadItems(reset: Bool) async {
+    private func loadItems(reset: Bool, keepsLaterPages: Bool = false) async {
         await viewModel.load(libraryId: libraryId, collectionId: collectionId,
-                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset)
+                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset,
+                             keepsLaterPages: keepsLaterPages)
     }
 }

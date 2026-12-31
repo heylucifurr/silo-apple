@@ -154,6 +154,22 @@ struct CatalogResponse: Codable {
 
 // MARK: - Home Sections
 
+/// `availability` on a card: text from an older weflix server, and an object
+/// of season counts from a current one, which this app does not show. Any
+/// other shape reads as no text, so one card never fails its whole row.
+struct LegacyCardAvailability: Codable, Hashable {
+    let text: String?
+
+    init(from decoder: Decoder) throws {
+        text = try? decoder.singleValueContainer().decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        if let text { try container.encode(text) } else { try container.encodeNil() }
+    }
+}
+
 struct SectionItem: Codable, Identifiable, Hashable {
     let contentId: String
     let type: String
@@ -210,7 +226,12 @@ struct SectionItem: Codable, Identifiable, Hashable {
     /// can tell a title is obtainable). An owned slide is an ordinary catalog
     /// card and omits it, so its absence reads as "in the library". Additive:
     /// every other row leaves it nil and decodes exactly as before.
-    var availability: String? = nil
+    ///
+    /// Read `anticipatedState`: servers name the field `anticipated_availability`
+    /// and give `availability` to a series' season counts, while weflix servers
+    /// from before that sent this text as `availability`.
+    var anticipatedAvailability: String? = nil
+    var availability: LegacyCardAvailability? = nil
     /// The TMDB id of an unowned curated slide, for its title/details page.
     /// Absent on every other card.
     var tmdbId: Int? = nil
@@ -288,93 +309,58 @@ enum WeFlixMediaType {
         type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    private static let movies: Set<String> = ["movie", "movies", "film"]
+    private static let series: Set<String> = ["series", "show", "shows", "tv", "tvshows"]
+    private static let episodes: Set<String> = ["episode", "episodes"]
+    private static let audiobookLibraries: Set<String> = ["audiobook", "audiobooks"]
+    // Accept book aliases for individual items only. A book library can contain ebooks.
+    private static let audiobooks = audiobookLibraries.union(["book", "books"])
+    private static let playable = movies.union(audiobooks).union(episodes)
+    private static let libraryTypes = movies.union(series).union(audiobookLibraries).union(["mixed"])
+    private static let sectionTypes = playable.union(series)
+
     static func isAudiobook(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "audiobook", "audiobooks", "book", "books":
-            return true
-        default:
-            return false
-        }
+        audiobooks.contains(normalized(type))
     }
 
     static func isSeries(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "series", "show", "shows", "tv", "tvshows":
-            return true
-        default:
-            return false
-        }
+        series.contains(normalized(type))
     }
 
     static func isMovieLibrary(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "movie", "movies":
-            return true
-        default:
-            return false
-        }
+        movies.contains(normalized(type))
     }
 
     static func isEpisode(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "episode", "episodes":
-            return true
-        default:
-            return false
-        }
+        episodes.contains(normalized(type))
     }
 
-    static func isSeason(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "season", "seasons":
-            return true
-        default:
-            return false
-        }
+    /// A local trailer, featurette or other extra of a movie or series.
+    static func isExtra(_ type: String) -> Bool {
+        normalized(type) == "extra"
     }
 
-    /// Leaf media that can be handed directly to the player. Container
-    /// types such as series and seasons still open their detail screen.
+    /// Leaf media that can be handed directly to the player.
     static func isDirectlyPlayable(_ type: String) -> Bool {
-        isMovieLibrary(type)
-            || isAudiobook(type)
-            || isEpisode(type)
+        playable.contains(normalized(type))
     }
 
     static func isAudiobookLibrary(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "audiobook", "audiobooks":
-            return true
-        default:
-            return false
-        }
+        audiobookLibraries.contains(normalized(type))
     }
 
-    /// A "mixed" library holds movies and series in one folder; each item
-    /// still carries its own concrete `type`, so it browses as one library.
+    /// A mixed library holds movies and series, each with its own concrete type.
     static func isMixedLibrary(_ type: String) -> Bool {
         normalized(type) == "mixed"
     }
 
     static func isSupportedLibrary(_ type: String) -> Bool {
-        isMovieLibrary(type) || isSeries(type) || isAudiobookLibrary(type) || isMixedLibrary(type)
+        libraryTypes.contains(normalized(type))
     }
 
-    /// Section items are kept only when their type maps to a library type
-    /// the Apple clients support (see ``isSupportedLibrary``). The server
-    /// builds Home sections for every library type, so items from hidden
-    /// libraries (ebook, manga, comics, music, …) must be stripped
-    /// client-side or those libraries leak rows into Home.
+    /// Home includes rows from unsupported libraries, so filter each item.
     static func isSupportedSectionItem(_ type: String) -> Bool {
-        if isMovieLibrary(type) || isSeries(type) || isAudiobook(type) {
-            return true
-        }
-        switch normalized(type) {
-        case "episode", "episodes":
-            return true
-        default:
-            return false
-        }
+        sectionTypes.contains(normalized(type))
     }
 }
 
@@ -441,13 +427,16 @@ extension BrowseItem {
 extension SectionItem {
     var isAudiobook: Bool { WeFlixMediaType.isAudiobook(type) }
 
+    /// The curated title's state under whichever name the server gave it.
+    var anticipatedState: String? { anticipatedAvailability ?? availability?.text }
+
     /// A curated "Most Anticipated" title the library does not own yet. The
     /// server marks these `unreleased` (or `released_unowned`); the synthetic
     /// id prefix is the fallback for a response that predates `availability`.
     /// An owned slide is an ordinary catalog card, so it reads as not
     /// coming-soon and behaves exactly as before.
     var isComingSoon: Bool {
-        if let availability { return availability != "in_library" }
+        if let anticipatedState { return anticipatedState != "in_library" }
         return contentId.hasPrefix("ext:")
     }
 
@@ -674,6 +663,8 @@ struct LossyElement<Element: Decodable>: Decodable {
 struct ResolvedSection: Codable, Identifiable {
     /// A row whose cards are collections rather than titles.
     static let collectionPostersType = "collection_posters"
+    /// A row of one collection's titles.
+    static let collectionType = "collection"
 
     let id: String
     let sectionType: String
@@ -890,6 +881,13 @@ struct ItemDetail: Codable {
     let episodeNumber: Int?
     let episodeCount: Int?
     let airDate: String?
+    /// Series broadcast time and IANA timezone from v2 detail reads.
+    var airTime: String? = nil
+    var airTimezone: String? = nil
+    /// Local folder paths on the server for a series (curators/admins).
+    var folderPaths: [String]? = nil
+    /// `MetadataField` enum values locked against automatic provider refreshes.
+    var lockedFields: [Int]? = nil
     /// The series' episode labels, on a series, season or episode detail:
     /// "air_date" when its numbers are synthetic (see `EpisodeLabel`).
     var episodeLabels: String? = nil
@@ -1437,6 +1435,7 @@ struct VideoTrack: Codable, Identifiable, Hashable {
     let codec: String?
     let width: Int?
     let height: Int?
+    let interlaced: Bool?
     /// Server emits this as a string (e.g. "23.976"), not a number.
     let frameRate: String?
     let bitrate: Int?
@@ -1785,14 +1784,6 @@ struct Library: Codable, Identifiable, Hashable {
     var isSeriesLibrary: Bool { WeFlixMediaType.isSeries(type) }
     var isMixedLibrary: Bool { WeFlixMediaType.isMixedLibrary(type) }
     var isSupportedLibrary: Bool { WeFlixMediaType.isSupportedLibrary(type) }
-
-    var navigationIcon: String {
-        isMixedLibrary ? "square.stack.3d.up" : "rectangle.stack"
-    }
-
-    var selectedNavigationIcon: String {
-        isMixedLibrary ? "square.stack.3d.up.fill" : "rectangle.stack.fill"
-    }
 }
 
 /// The viewer's supported libraries, built from `GET /api/v2/user/libraries`
@@ -1823,6 +1814,21 @@ enum LibraryCollectionKind: String, Codable, Hashable {
     }
 }
 
+/// What a collection's own page shows beside its name. Empty strings from the
+/// server mean none.
+struct CollectionDetails: Hashable {
+    let description: String?
+    let backdropUrl: String?
+    let backdropThumbhash: String?
+
+    init(description: String?, backdropUrl: String? = nil, backdropThumbhash: String? = nil) {
+        let trimmed = description?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.description = trimmed?.isEmpty == false ? trimmed : nil
+        self.backdropUrl = backdropUrl?.isEmpty == false ? backdropUrl : nil
+        self.backdropThumbhash = backdropThumbhash
+    }
+}
+
 struct LibraryCollection: Codable, Identifiable, Hashable {
     let id: String
     let name: String
@@ -1837,6 +1843,8 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
     let creatorProfileId: String?
     /// Library IDs that contain this curated server collection when reported by the server.
     let libraryIds: [String]?
+    /// Only the library's Collections tab sends these, for curated collections.
+    var details: CollectionDetails? = nil
 
     var parsedLibraryIds: Set<Int> {
         Set((libraryIds ?? []).compactMap(Int.init))
@@ -1868,8 +1876,10 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         posterThumbhash: String? = nil,
         kind: LibraryCollectionKind? = nil,
         creatorProfileId: String? = nil,
-        libraryIds: [String]? = nil
+        libraryIds: [String]? = nil,
+        details: CollectionDetails? = nil
     ) {
+        self.details = details
         self.id = id
         self.name = name
         self.collectionType = collectionType

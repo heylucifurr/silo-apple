@@ -36,80 +36,6 @@
 
 import Foundation
 
-// MARK: - Transport
-
-/// The slice of the settings API title art needs.
-protocol TitleArtTransport: AnyObject, Sendable {
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-    /// Throws ``SettingsAPIError/noValueAtScope`` when nothing was stored.
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-}
-
-final class WeFlixTitleArtTransport: TitleArtTransport {
-    private let api: WeFlixAPI
-
-    init(api: WeFlixAPI = .shared) {
-        self.api = api
-    }
-
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult {
-        await api.getContractCapabilities(requestIdentity: requestIdentity)
-    }
-
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse {
-        try await api.getEffectiveValues(keys: keys, requestIdentity: requestIdentity)
-    }
-
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.putValue(
-            key: key,
-            scope: scope,
-            value: value,
-            profileId: requestIdentity.profileId,
-            requestIdentity: requestIdentity
-        )
-    }
-
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.deleteValue(
-            key: key,
-            scope: scope,
-            profileId: requestIdentity.profileId,
-            requestIdentity: requestIdentity
-        )
-    }
-}
-
 // MARK: - Value
 
 /// The resolved title-art choice for this device.
@@ -193,10 +119,10 @@ final class TitleArtPreferences {
     /// without the key), and every surface shows logos as before.
     private(set) var setting: TitleArtSetting?
     private(set) var syncState: TitleArtSyncState = .checking
-    private(set) var errorMessage: String?
+    private(set) var errorMessage: LocalizedStringResource?
     /// Set when this refresh could not reach the server and the switches show
     /// the last saved answer instead.
-    private(set) var readErrorMessage: String?
+    private(set) var readErrorMessage: LocalizedStringResource?
 
     /// Whether title pages may show logo art right now. Display surfaces read
     /// only this.
@@ -215,7 +141,7 @@ final class TitleArtPreferences {
     var allowsEditing: Bool { syncState == .supported && setting != nil && hasServerAnswer }
 
     @ObservationIgnored private let defaults: SharedDefaults
-    @ObservationIgnored private let transport: TitleArtTransport
+    @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     /// Observed on purpose: a view that answered from another identity's cache
     /// (``currentSetting()``) must re-render once a refresh adopts that identity.
@@ -224,6 +150,8 @@ final class TitleArtPreferences {
     private var hasServerAnswer = false
     /// The last answer the server confirmed; a failed change rolls back here.
     @ObservationIgnored private var confirmed: TitleArtSetting?
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     @ObservationIgnored private var pendingWrites: [String: Int] = [:]
     @ObservationIgnored private var settledWrites: [String: Int] = [:]
@@ -246,9 +174,9 @@ final class TitleArtPreferences {
 
     init(
         defaults: SharedDefaults = .shared,
-        transport: TitleArtTransport = WeFlixTitleArtTransport(),
+        transport: ScopedSettingTransport = WeFlixSettingTransport(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? =
-            TitleArtPreferences.activeRequestIdentity
+            HTTPRequestIdentity.activeProfile
     ) {
         self.defaults = defaults
         self.transport = transport
@@ -514,7 +442,7 @@ final class TitleArtPreferences {
         await readEffectiveValueOrLockEditing(context: context, sequence: refreshSequence)
     }
 
-    private func reconcile(afterFailure message: String, queued: Int, context: OperationContext) async {
+    private func reconcile(afterFailure message: LocalizedStringResource, queued: Int, context: OperationContext) async {
         await refresh()
         // A change queued since the failure replaced it; its own outcome is
         // the one to show.
@@ -565,33 +493,23 @@ final class TitleArtPreferences {
         scope == .profile ? .profile : .profileDevice
     }
 
-    static let readFailureMessage = "Couldn't reach the server. Showing the last saved title art setting."
+    static var readFailureMessage: LocalizedStringResource { .settingsTitleArtReadFailed }
 
-    static func writeFailureMessage(for error: Error) -> String {
+    static func writeFailureMessage(for error: Error) -> LocalizedStringResource {
         switch SettingsAPIError.from(error) {
         case .transport:
-            return "Couldn't save the title art setting. Check the connection and try again."
+            return .settingsTitleArtSaveConnection
         case .serverUpgradeRequired, .unknownSetting, .scopeNotAllowed:
-            return "This server can't save the title art setting."
+            return .settingsTitleArtSaveUnsupported
         default:
-            return "The server didn't save the title art setting. Try again."
+            return .settingsTitleArtSaveRejected
         }
     }
 
     nonisolated static let cachePrefix = "silo.titleArt"
 
-    /// `silo.titleArt.v2.<server>.<account>.<profile>`.
-    static func cacheKey(for identity: HTTPRequestIdentity) -> String {
-        identity.accountScopedKey(cachePrefix)
-    }
-
-    /// `cacheKey(for:)`, after the legacy owner takes over the cache saved
-    /// before accounts.
+    /// Adopt the pre-account cache only for its legacy owner.
     private func adoptedCacheKey(for identity: HTTPRequestIdentity) -> String {
         identity.adoptedAccountScopedKey(Self.cachePrefix, defaults: defaults)
-    }
-
-    static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 }

@@ -30,13 +30,13 @@ struct WeFlixFrameBuffer {
 
     /// Append newly-received bytes and return every complete payload now
     /// available (possibly zero, possibly several).
-    mutating func append(_ data: Data) throws -> [Data] {
+    mutating func append(_ data: Data, limit: Int = WeFlixFrame.maxFrameBytes) throws -> [Data] {
         buffer.append(data)
         var payloads: [Data] = []
         while true {
             guard buffer.count >= 4 else { break }
             let length = Int(buffer.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian })
-            guard length <= WeFlixFrame.maxFrameBytes else {
+            guard length <= limit else {
                 throw WeFlixFrame.FrameError.frameTooLarge(length)
             }
             guard buffer.count >= 4 + length else { break }

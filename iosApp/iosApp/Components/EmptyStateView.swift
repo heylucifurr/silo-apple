@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Displays a placeholder when a list or grid has no content.
+/// Displays a placeholder when a list or grid has no content, backed by
+/// SwiftUI's native `ContentUnavailableView`.
 struct EmptyStateView<Action: View>: View {
     let icon: String
     let title: String
@@ -24,23 +25,20 @@ struct EmptyStateView<Action: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 44))
-                .foregroundColor(.weFlixOnSurface.opacity(0.3))
-
-            Text(title)
-                .font(.weFlixSubheadline)
-                .foregroundColor(.weFlixOnSurface)
-
+        ContentUnavailableView {
+            Label {
+                Text(title)
+                    .foregroundStyle(Color.weFlixOnSurface)
+            } icon: {
+                Image(systemName: icon)
+                    .foregroundStyle(Color.weFlixOnSurface.opacity(0.35))
+            }
+        } description: {
             if let subtitle {
                 Text(subtitle)
-                    .font(.weFlixCaption)
-                    .foregroundColor(.weFlixSecondaryText)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, WeFlixTheme.largePadding)
+                    .foregroundStyle(Color.weFlixSecondaryText)
             }
-
+        } actions: {
             action()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

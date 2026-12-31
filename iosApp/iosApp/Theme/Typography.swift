@@ -33,9 +33,6 @@ extension Font {
     /// Smallest text — badges, episode numbers, tab labels (20pt regular)
     static let weFlixSmall = Font.system(size: 20, weight: .regular)
 
-    /// Numeric displays like PINs (64pt monospaced bold)
-    static let weFlixPIN = Font.system(size: 64, weight: .bold, design: .monospaced)
-
     #else
 
     #if os(macOS)
@@ -48,9 +45,6 @@ extension Font {
 
     /// Section headlines — "Continue Watching"
     static let weFlixHeadline = Font.title3.weight(.semibold)
-
-    /// Title of Home's featured hero.
-    static let weFlixHeroTitle = Font.system(size: 34, weight: .bold)
     #else
     /// Large screen titles — "Discover", "TV Shows"
     static let weFlixTitle = Font.title3.bold()
@@ -116,12 +110,20 @@ extension View {
 }
 
 private struct WeFlixScaledSystemFont: ViewModifier {
+    #if os(tvOS)
+    private let size: CGFloat
+    #else
     @ScaledMetric private var size: CGFloat
+    #endif
     private let weight: Font.Weight
     private let design: Font.Design?
 
     init(size: CGFloat, weight: Font.Weight, design: Font.Design?, textStyle: Font.TextStyle) {
+        #if os(tvOS)
+        self.size = size
+        #else
         _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+        #endif
         self.weight = weight
         self.design = design
     }

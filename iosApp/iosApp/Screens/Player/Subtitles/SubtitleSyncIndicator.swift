@@ -95,7 +95,7 @@ struct SubtitleSyncIndicator: View {
         case .progress: return .white
         case .success: return .weFlixSwitchOn
         case .warning: return .weFlixWarning
-        case .info: return Color(red: 0.49, green: 0.83, blue: 0.99)
+        case .info: return .weFlixInfoInk
         }
     }
 

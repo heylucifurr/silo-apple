@@ -75,6 +75,9 @@ struct OfflineSeriesBrowseView: View {
 
     private func content(_ group: DownloadSeriesGroup) -> some View {
         let season = currentSeason(group)
+        let target = playTarget(season)
+        let progress = target.flatMap { manager.localProgress(forMediaItemId: $0.leafMediaItemId) }
+        let resumes = (progress?.position ?? 0) > 30
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 OfflineBrowseHero(
@@ -86,8 +89,9 @@ struct OfflineSeriesBrowseView: View {
                         group.episodeCount, LocaleFormat.integer(group.episodeCount, locale: locale), DownloadFormatting.bytes(group.totalBytes)
                     ), locale: locale),
                     isMonitored: group.isMonitored,
-                    playTitle: playTitle(season),
-                    onPlay: { if let record = playTarget(season) { router.playOffline(record) } }
+                    playTitle: playTitle(target, resumes: resumes),
+                    playProgress: resumes ? progress.flatMap { $0.duration > 0 ? $0.position / $0.duration : nil } : nil,
+                    onPlay: { if let target { router.playOffline(target) } }
                 )
 
                 if group.seasons.count > 1 {
@@ -186,9 +190,8 @@ struct OfflineSeriesBrowseView: View {
         return season.records.first(where: { !manager.isWatched($0) }) ?? season.records.first
     }
 
-    private func playTitle(_ season: DownloadSeasonGroup?) -> String {
-        guard let record = playTarget(season) else { return AppLanguage.string(.commonPlay, locale: locale) }
-        let resumes = manager.localProgress(forMediaItemId: record.leafMediaItemId)?.position ?? 0 > 30
+    private func playTitle(_ record: DownloadRecord?, resumes: Bool) -> String {
+        guard let record else { return AppLanguage.string(.commonPlay, locale: locale) }
         let resource: LocalizedStringResource
         if let tag = episodeTag(record) {
             resource = resumes ? .downloadsOfflinePlayResumeEpisode(tag) : .downloadsOfflinePlayPlayEpisode(tag)
@@ -306,8 +309,8 @@ struct OfflineDownloadDetailView: View {
             enablesArtworkParallax: true,
             // A book without a backdrop shows its cover, as its online page does.
             artworkStyle: record.isAudiobook && backdrop == nil
-                ? .cover(aspectRatio: BookDetailKind.audiobook.coverAspectRatio,
-                         placeholderSymbol: BookDetailKind.audiobook.placeholderSymbol)
+                ? .cover(aspectRatio: BookDetailPresentation.coverAspectRatio,
+                         placeholderSymbol: ArtworkPlaceholderSymbol.audiobook)
                 : .backdrop,
             actions: { actions(record) },
             belowOverview: { EmptyView() }
@@ -390,28 +393,28 @@ struct OfflineDownloadDetailView: View {
 
     /// Episodes lead with their episode number, then the series, so the
     /// hero's two-line metadata never truncates what identifies them.
-    private func factsLine(_ record: DownloadRecord) -> [PhoneHeroFactToken] {
-        var tokens: [PhoneHeroFactToken] = []
+    private func factsLine(_ record: DownloadRecord) -> [String] {
+        var tokens: [String] = []
         if record.type == "episode" {
             if let tag = record.episodeTag(locale: locale, both: { .homeSeasonEpisode($0, $1) }) {
-                tokens.append(.text(tag))
+                tokens.append(tag)
             }
             if let series = record.seriesTitle ?? manifest?.seriesTitle, !series.isEmpty {
-                tokens.append(.text(series))
+                tokens.append(series)
             }
         }
         // A book's subtitle is its author, or its year when the row was
         // imported without one; the year has its own token.
         if record.isAudiobook, let author = record.subtitle, !author.isEmpty,
            author != manifest?.year.map(String.init) {
-            tokens.append(.text(author))
+            tokens.append(author)
         }
-        if let year = manifest?.year, year > 0 { tokens.append(.text(LocaleFormat.integer(year, locale: locale))) }
+        if let year = manifest?.year, year > 0 { tokens.append(LocaleFormat.integer(year, locale: locale)) }
         if let runtime = MediaTextFormatting.runtime(minutes: runtimeMinutes(record)) {
-            tokens.append(.text(runtime))
+            tokens.append(runtime)
         }
-        if let resolution = MediaTextFormatting.resolution(manifest?.resolution) { tokens.append(.text(resolution)) }
-        if manifest?.hdr == true { tokens.append(.text("HDR")) }
+        if let resolution = MediaTextFormatting.resolution(manifest?.resolution) { tokens.append(resolution) }
+        if manifest?.hdr == true { tokens.append("HDR") }
         return tokens
     }
 
@@ -524,6 +527,7 @@ private struct OfflineBrowseHero: View {
     let availability: String
     var isMonitored: Bool = false
     let playTitle: String
+    let playProgress: Double?
     let onPlay: () -> Void
 
     var body: some View {
@@ -571,7 +575,7 @@ private struct OfflineBrowseHero: View {
                 .font(.system(size: 15))
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(Color.weFlixOnSurface)
+                .background { PlaybackButtonBackground(progress: playProgress, base: .weFlixOnSurface) }
                 .foregroundColor(.black)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }

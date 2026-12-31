@@ -19,6 +19,7 @@ struct AsyncImageView: View {
     /// measures itself.
     var targetSize: CGSize? = nil
     var contentMode: ContentMode = .fill
+    var contentAlignment: Alignment = .center
     var placeholderStyle: ImagePlaceholderStyle = .surface
     /// Mark drawn when the artwork is missing. Pass the item's type through
     /// `ArtworkPlaceholderSymbol` so a series without artwork does not show a
@@ -31,6 +32,22 @@ struct AsyncImageView: View {
     /// slot never falls back to the ThumbHash.
     var fallbackUrl: String? = nil
     var onImageLoaded: (() -> Void)? = nil
+    /// Sets `ArtworkShownKey` while artwork is drawn, for a caller that draws
+    /// something of its own until then. Unlike `onImageLoaded` it cannot be
+    /// missed: a recycled collection view cell can show cached artwork without
+    /// a new appearance.
+    var reportsShownArtwork = false
+    /// Called when a load that was made fails; retries carry on as for any
+    /// other caller. Not called for a cancelled or unstarted load.
+    var onLoadFailed: ((Error) -> Void)? = nil
+    /// Caps the display scale the artwork is decoded at, for large artwork
+    /// drawn where full resolution can't be seen (the tvOS hero backdrop).
+    var maxDecodeScale: CGFloat? = nil
+    /// Whether a smaller decode of the artwork already in memory stands in
+    /// while the full one loads. Off for the tvOS root hero's first artwork:
+    /// a card's decode stretched to about three times its size looks
+    /// pixelated, where the ThumbHash is a smooth blur.
+    var showsSmallerDecodeWhileLoading = true
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -126,10 +143,11 @@ struct AsyncImageView: View {
             image
                 .resizable()
                 .aspectRatio(contentMode: contentMode)
-                .framed(frame)
+                .framed(frame, alignment: contentAlignment)
                 .clipped()
                 .transition(.opacity)
-                .onAppear(perform: notifyImageLoaded)
+                .onAppear(perform: onImageLoaded)
+                .artworkShown(reportsShownArtwork)
                 #if DEBUG
                 .onAppear { DetailLoadTrace.artworkShown(url: url, request: resolved.request, isFullSize: true) }
                 #endif
@@ -167,6 +185,9 @@ struct AsyncImageView: View {
         case .success:
             backoff.reset()
         case let .failure(error):
+            if let onLoadFailed, !Self.isUnstartedRequest(error), !Self.isCancellation(error) {
+                onLoadFailed(error)
+            }
             guard let delay = backoff.delay(afterFailure: error) else { return }
             cancelPendingRetry()
             pendingRetry = Task { @MainActor in
@@ -202,6 +223,12 @@ struct AsyncImageView: View {
         return false
     }
 
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case .cancelled = error as? ImagePipeline.Error { return true }
+        return false
+    }
+
     private struct ResolvedArtwork {
         var request: ImageRequest?
         var cached: (image: PlatformImage, isSufficient: Bool)?
@@ -210,12 +237,15 @@ struct AsyncImageView: View {
     }
 
     private func resolveArtwork(drawnAt pointSize: CGSize) -> ResolvedArtwork {
+        let decodeScale = maxDecodeScale.map { min($0, displayScale) } ?? displayScale
         guard let url = URL(string: url),
-              let pixelSize = PosterImageCache.decodePixelSize(forPointSize: pointSize, scale: displayScale) else {
+              let pixelSize = PosterImageCache.decodePixelSize(forPointSize: pointSize, scale: decodeScale) else {
             return ResolvedArtwork()
         }
-        let request = PosterImageCache.displayRequest(url: url, pointSize: pointSize, scale: displayScale)
-        if let cached = PosterImageCache.cachedVariant(of: url, for: pixelSize) {
+        let request = PosterImageCache.displayRequest(url: url, pointSize: pointSize, scale: decodeScale)
+        if let cached = PosterImageCache.cachedVariant(
+            of: url, for: pixelSize, allowsSmaller: showsSmallerDecodeWhileLoading
+        ) {
             return ResolvedArtwork(request: request, cached: cached)
         }
         // Another URL's decode is never enough: `url` still loads over it.
@@ -230,13 +260,10 @@ struct AsyncImageView: View {
         Image(platformImage: image)
             .resizable()
             .aspectRatio(contentMode: contentMode)
-            .framed(frame)
+            .framed(frame, alignment: contentAlignment)
             .clipped()
-            .onAppear(perform: notifyImageLoaded)
-    }
-
-    private func notifyImageLoaded() {
-        onImageLoaded?()
+            .onAppear(perform: onImageLoaded)
+            .artworkShown(reportsShownArtwork)
     }
 
     private func placeholder(frame: CGSize?) -> some View {
@@ -275,15 +302,30 @@ struct AsyncImageView: View {
     }
 }
 
+/// Whether an `AsyncImageView` with `reportsShownArtwork` is drawing artwork.
+enum ArtworkShownKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 private extension View {
+    /// Only for callers that ask, so other artwork sends nothing up its page.
+    @ViewBuilder
+    func artworkShown(_ reports: Bool) -> some View {
+        if reports { preference(key: ArtworkShownKey.self, value: true) } else { self }
+    }
+
     /// An exact frame when the container was measured, else fill the frame
     /// the caller set.
     @ViewBuilder
-    func framed(_ size: CGSize?) -> some View {
+    func framed(_ size: CGSize?, alignment: Alignment = .center) -> some View {
         if let size {
-            frame(width: size.width, height: size.height)
+            frame(width: size.width, height: size.height, alignment: alignment)
         } else {
-            frame(maxWidth: .infinity, maxHeight: .infinity)
+            frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         }
     }
 }

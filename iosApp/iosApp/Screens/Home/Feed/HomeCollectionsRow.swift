@@ -18,6 +18,7 @@ struct HomeCollectionsRow: View {
     /// collection. Read once the row appears, so a Home painted before the
     /// profile list arrives still gets its "by Name" lines.
     @State private var profiles: [UserProfile]?
+    @Environment(\.homeFeedCardWidths) private var cardWidths
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeFeedMetrics.headerGap) {
@@ -39,11 +40,7 @@ struct HomeCollectionsRow: View {
                 .phoneMediaRailBounds()
                 .mouseDragScrolling()
             }
-            #if os(iOS)
-            .statusColumnRailBleed(gutter: HomeFeedMetrics.gutter)
-            #else
             .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
-            #endif
             .scrollClipDisabled()
             .mediaRailScrolling()
         }
@@ -68,7 +65,9 @@ struct HomeCollectionsRow: View {
         } label: {
             LibraryCollectionCard(
                 collection: collection,
-                cardWidthOverride: HomeFeedRow.posterWidth,
+                // The page's poster width, where it sets one, so these
+                // cards match the title rails around them.
+                cardWidthOverride: HomeFeedRow.posterWidth(cardWidths),
                 showItemCount: showsCount,
                 byline: byline
             )
@@ -82,13 +81,17 @@ struct HomeCollectionsRow: View {
 
     /// Decode the next posters before a swipe brings them into view.
     private func warmCards(after index: Int) {
-        ArtworkLookahead.warmCards(after: index, in: section.collections, artwork: Self.cardArtwork)
+        ArtworkLookahead.warmCards(after: index, in: section.collections) {
+            Self.cardArtwork(for: $0, cardWidths: cardWidths)
+        }
     }
 
     /// The poster a card in this row draws, at the size it draws it.
-    static func cardArtwork(for card: SectionCollectionCard) -> CardArtwork? {
+    static func cardArtwork(for card: SectionCollectionCard, cardWidths: HomeFeedCardWidths?) -> CardArtwork? {
         guard let url = card.posterUrl else { return nil }
-        return CardArtwork(url: url, pointSize: LibraryCollectionCard.artworkSize(width: HomeFeedRow.posterWidth))
+        return CardArtwork(
+            url: url, pointSize: LibraryCollectionCard.artworkSize(width: HomeFeedRow.posterWidth(cardWidths))
+        )
     }
 }
 #endif

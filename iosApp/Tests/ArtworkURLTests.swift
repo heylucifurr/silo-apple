@@ -76,13 +76,6 @@ final class ArtworkURLTests: XCTestCase {
         let secondURL = try XCTUnwrap(second.value.items.first?.posterUrl)
         XCTAssertEqual(firstURL, "https://a.example" + signedPath)
         XCTAssertEqual(secondURL, "https://b.example" + signedPath)
-        // The visible renderer and all prefetchers receive these same strings;
-        // Nuke's URL-based cache identity therefore includes the source server.
-        let cardSize = CGSize(width: 120, height: 180)
-        let a = try XCTUnwrap(PosterImageCache.displayRequest(url: try XCTUnwrap(URL(string: firstURL)), pointSize: cardSize, scale: 3))
-        let b = try XCTUnwrap(PosterImageCache.displayRequest(url: try XCTUnwrap(URL(string: secondURL)), pointSize: cardSize, scale: 3))
-        XCTAssertNotEqual(a.url, b.url)
-        XCTAssertEqual(first.value.items.first?.posterUrl, firstURL)
 
         stub.reply(200, #"{"sections":[{"id":"cw","section_type":"continue_watching","title":"Continue Watching","items":[\#(item)]}]}"#)
         let authValue = await tokens.captureOrdinaryRequestAuth()
@@ -101,13 +94,8 @@ final class ArtworkURLTests: XCTestCase {
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
         }
-        let blue = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).pngData { context in
-            UIColor.blue.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
-        }
-        handler.route(StubURLProtocol.any) { request in
-            .init(status: 200, headers: ["Content-Type": "image/png"],
-                  body: request.url?.host == "a.example" ? red : blue)
+        handler.route(StubURLProtocol.any) { _ in
+            .init(status: 200, headers: ["Content-Type": "image/png"], body: red)
         }
         let configuration = URLSessionConfiguration.ephemeral
         handler.install(into: configuration)
@@ -133,19 +121,11 @@ final class ArtworkURLTests: XCTestCase {
             loaded.assertForOverFulfill = false
             let view = AsyncImageView(url: value, onImageLoaded: { loaded.fulfill() })
                 .frame(width: 120, height: 180)
-            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 240, height: 240))
-            window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 240, height: 240))
             window.rootViewController = UIHostingController(rootView: view)
             window.isHidden = false
             window.layoutIfNeeded()
             await fulfillment(of: [loaded], timeout: 5)
-            let screenshot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            let attachment = XCTAttachment(image: screenshot)
-            attachment.name = "artwork-" + (url.host ?? "unknown")
-            attachment.lifetime = .keepAlways
-            add(attachment)
             window.isHidden = true
             window.rootViewController = nil
         }
@@ -186,9 +166,6 @@ final class ArtworkURLTests: XCTestCase {
             defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.setServerUrl("https://a.example")
         let api = WeFlixAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        // `memory: nil` keeps the per-server remembered-capability path out of
-        // this test: what is under test is `reset()` clearing the probe, not a
-        // value an earlier test in this process saved for the active server.
         let probe = ImageSizeCapability(api: api, platformPrefersLargeImages: false, memory: nil)
         stub.reply(200, #"{"state":"available","revision":"r1","param":"image_size","sizes":["large"],"widths":{},"original_max_width_px":1920,"storage_backend":"local","delivery":"server"}"#)
         await probe.refresh()

@@ -2,7 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-/// Silo's subtitle appearance for the subtitles AVPlayer draws itself: the
+/// WeFlix's subtitle appearance for the subtitles AVPlayer draws itself: the
 /// WebVTT renditions of a server HLS stream. The cue overlay styles every other
 /// subtitle, but these never reach it, so the same appearance is handed to
 /// AVPlayer as text style rules.
@@ -40,7 +40,7 @@ enum HLSRenditionTextStyle {
             // No box is a transparent one, not AVPlayer's default backdrop.
             kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String:
                 style.drawsBox ? argb(style.boxColor, opacity: style.boxOpacity, scale: scale) : [0.0, 0.0, 0.0, 0.0],
-            // Percent of AVPlayer's own size, which Silo's default matches.
+            // Percent of AVPlayer's own size, which WeFlix's default matches.
             kCMTextMarkupAttribute_RelativeFontSize as String:
                 100 * style.fontSizeAt1080Lines / SubtitleAppearance.default.fontSize.pointSize,
             kCMTextMarkupAttribute_CharacterEdgeStyle as String: edgeStyle(style),

@@ -3,7 +3,6 @@ import SwiftUI
 extension Color {
     // MARK: - Core Palette (OLED dark)
 
-    /// Pure black background (#000000)
     static let weFlixBackground = Color(hex: "#000000")
 
     /// Barely-visible surface (#0A0A0A)
@@ -30,6 +29,38 @@ extension Color {
     /// secondary grouped background, shared by Settings and Downloads.
     static let weFlixGroupedCell = Color(hex: "#1C1C1E")
 
+    // MARK: - Theatre Glass Settings tokens
+
+    /// Deep theatre canvas behind all native Settings surfaces (#060608).
+    static let weFlixSettingsCanvas = Color(hex: "#060608")
+
+    /// Single-layer dark translucent glass group fill (white @ 4.5%).
+    static let weFlixSettingsGlass = Color.white.opacity(0.045)
+
+    /// Crisp outer border of a Theatre Glass group (white @ 6.8%).
+    static let weFlixSettingsGlassBorder = Color.white.opacity(0.068)
+
+    /// 1px top specular highlight hairline on Theatre Glass groups (white @ 9%).
+    static let weFlixSettingsGlassSpecular = Color.white.opacity(0.09)
+
+    /// Hairline internal divider between rows inside a glass group (white @ 6%).
+    static let weFlixSettingsDivider = Color.white.opacity(0.06)
+
+    /// Primary ink on Theatre Glass surfaces (#F4F4F7).
+    static let weFlixSettingsTextPrimary = Color(hex: "#F4F4F7")
+
+    /// Secondary ink on Theatre Glass surfaces (#F4F4F7 @ 76%).
+    static let weFlixSettingsTextSecondary = Color(hex: "#F4F4F7").opacity(0.76)
+
+    /// Tertiary caption ink on Theatre Glass surfaces (#F4F4F7 @ 68%).
+    static let weFlixSettingsTextTertiary = Color(hex: "#F4F4F7").opacity(0.68)
+
+    /// Neutral off-state switch track on dark glass (white @ 15%).
+    static let weFlixSettingsSwitchOff = Color.white.opacity(0.15)
+
+    /// Destructive action ink on Theatre Glass surfaces (#FF453A).
+    static let weFlixSettingsDanger = Color(hex: "#FF453A")
+
     /// Graphite fill behind Settings row icons.
     static let weFlixIconTile = Color(hex: "#3A3A3C")
 
@@ -49,14 +80,25 @@ extension Color {
     /// Muted/secondary text — primary at 60% opacity (#99EDEDED)
     static let weFlixSecondaryText = Color(hex: "#99EDEDED")
 
-    /// Error red (#B00020)
+    /// Quietest label/caption ink — primary at 45% opacity.
+    static let weFlixTertiaryText = weFlixOnSurface.opacity(0.45)
+
+    /// Destructive/error container fill (#B00020)
     static let weFlixError = Color(hex: "#B00020")
 
-    /// Success green
+    /// Focused destructive fill on Apple TV (#D22F3F)
+    static let weFlixErrorFocused = Color(hex: "#D22F3F")
+
     static let weFlixSuccess = Color.green
+
+    /// Canonical emerald watched checkmark badge shared across all card types.
+    static let weFlixWatchedBadge = Color(.sRGB, red: 0, green: 0.737, blue: 0.49)
 
     /// Warning amber (ratings stars)
     static let weFlixWarning = Color(hex: "#FFC107")
+
+    /// Informational status tint (subtitle sync, notices).
+    static let weFlixInfoInk = requestSky
 
     // MARK: - Skyline chrome (guide §4)
 
@@ -94,13 +136,10 @@ extension Color {
 
     // MARK: - Semantic Aliases
 
-    /// Outline/border color — white at 12%
     static let weFlixOutline = Color.white.opacity(0.12)
 
-    /// Divider/separator line color — white at 12%
     static let weFlixDivider = Color.white.opacity(0.12)
 
-    /// Disabled control tint
     static let weFlixDisabled = Color(hex: "#4B5563")
 
     // MARK: - First-run status
@@ -121,18 +160,23 @@ extension Color {
 
     /// The viewer's own rating: filled stars, the nudge outline and the
     /// Undo button. The one accent the title page allows.
-    static let siloRatingStar = Color(hex: "#F5C24B")
+    static let weFlixRatingStar = Color(hex: "#F5C24B")
 
     /// Unfilled stars in a rating track.
-    static let siloRatingStarOutline = Color(hex: "#8B8F99")
+    static let weFlixRatingStarOutline = Color(hex: "#8B8F99")
+
+    /// Dark glyph ink placed over bright pills (rating Done, focused buttons).
+    static let weFlixDarkInk = Color(hex: "#0B0D12")
+
+    /// Fallback hero backdrop tint when artwork has not loaded yet.
+    static let weFlixDefaultHeroTint = Color(red: 0.04, green: 0.12, blue: 0.14)
+
+    /// Base dark charcoal behind missing-artwork placeholders.
+    static let weFlixArtworkPlaceholder = Color(hex: "#16171C")
 
     #if os(macOS)
     /// Mac page canvas: one flat charcoal behind every signed-in page.
     static let weFlixPageCanvas = Color(hex: "#1A1A1C")
-
-    /// Mac sidebar surface, a shade darker than the page canvas so the two
-    /// regions read as separate without a border.
-    static let weFlixSidebarCanvas = Color(hex: "#121214")
     #else
     /// Signed-in iOS page canvas behind `WeFlixPageBackdrop`'s washes.
     static let weFlixPageCanvas = Color(hex: "#111111")

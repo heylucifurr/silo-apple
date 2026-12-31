@@ -32,7 +32,8 @@ enum TVPrimaryMenuProjection {
     /// Bar roots in menu order, deduplicated, with Home forced first when absent.
     static func roots(
         for items: [PrimaryMenuItem],
-        libraries: [Library]
+        libraries: [Library],
+        liveTVEnabled: Bool = false
     ) -> [TVRootDestination] {
         var roots: [TVRootDestination] = []
         for item in visibleItems(in: items, libraries: libraries) {
@@ -64,6 +65,7 @@ enum TVPrimaryMenuProjection {
             if let root, !roots.contains(root) { roots.append(root) }
         }
         if !roots.contains(.home) { roots.insert(.home, at: 0) }
+        if liveTVEnabled { roots.append(.liveTV) }
         return roots
     }
 }

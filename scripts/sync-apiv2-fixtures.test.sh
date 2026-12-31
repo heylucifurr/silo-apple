@@ -52,7 +52,9 @@ done
   printf ',{"name":"not_selected"}]}\n'
 } > "$fixtures/index.json"
 printf '{"title":"fixtures"}\n' > "$server/contracts/api/v2/fixtures.schema.json"
-printf '{"title":"manifest"}\n' > "$server/docs/design/schemas/client-diagnostics/v1/manifest.schema.json"
+diagnostics="$server/docs/design/schemas/client-diagnostics/v1"
+printf '{"title":"registry"}\n' > "$diagnostics/attr-registry.json"
+printf '{"title":"manifest"}\n' > "$diagnostics/manifest.schema.json"
 base="$(commit base)"
 
 # Must fail and leave the fixture directory exactly as it was.
@@ -60,7 +62,7 @@ expect_reject() {
   local desc="$1" pattern="$2"; shift 2
   local before after status=0 out
   before="$(cd "$dest" && ls -A)"
-  out="$(SILO_SERVER_REPO="$server" "$sync" "$@" 2>&1)" || status=$?
+  out="$(WEFLIX_SERVER_REPO="$server" "$sync" "$@" 2>&1)" || status=$?
   [ "$status" -ne 0 ] || fail "$desc: expected a non-zero exit"
   printf '%s\n' "$out" | grep -qF -- "$pattern" || fail "$desc: expected '$pattern' in: $out"
   after="$(cd "$dest" && ls -A)"
@@ -69,9 +71,9 @@ expect_reject() {
 }
 
 status=0
-env -u SILO_SERVER_REPO "$sync" "$base" >/dev/null 2>&1 || status=$?
-[ "$status" -eq 2 ] || fail "no SILO_SERVER_REPO: expected exit 2, got $status"
-ok "requires SILO_SERVER_REPO"
+env -u WEFLIX_SERVER_REPO "$sync" "$base" >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || fail "no WEFLIX_SERVER_REPO: expected exit 2, got $status"
+ok "requires WEFLIX_SERVER_REPO"
 
 expect_reject "missing client-authored file" "$first_authored.json is missing" "$base"
 
@@ -80,7 +82,7 @@ while IFS= read -r name; do
 done <<< "$authored"
 printf '{"stale":true}\n' > "$dest/dropped_from_selected.json"
 
-SILO_SERVER_REPO="$server" "$sync" "$base" >/dev/null
+WEFLIX_SERVER_REPO="$server" "$sync" "$base" >/dev/null
 while IFS= read -r name; do
   cmp -s "$fixtures/$name.json" "$dest/$name.json" || fail "$name.json differs from the server copy"
 done <<< "$selected"
@@ -99,6 +101,11 @@ ok "SOURCE lists exactly the AUTHORED fixtures as client-authored"
 [ "$(jq '.fixtures | length' "$dest/index.json")" -eq "$(printf '%s\n' "$selected" | grep -c .)" ] \
   || fail "index.json is not filtered to SELECTED"
 ok "filters index.json to SELECTED"
+diag_dest="$apple/iosApp/Tests/Fixtures/DiagnosticsContract"
+cmp -s "$diagnostics/attr-registry.json" "$diag_dest/attr-registry.json" || fail "the attribute registry was not vendored"
+[ ! -e "$diag_dest/manifest.schema.json" ] || fail "a diagnostics JSON Schema was vendored"
+! grep -q 'schema\.json$' "$diag_dest/SOURCE" || fail "the diagnostics SOURCE lists a JSON Schema"
+ok "vendors the diagnostics contract without its JSON Schemas"
 
 printf '{}\n' > "$fixtures/$first_authored.json"
 shadowing="$(commit "publish $first_authored")"

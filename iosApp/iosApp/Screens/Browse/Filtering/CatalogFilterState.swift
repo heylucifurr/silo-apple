@@ -91,8 +91,7 @@ enum CatalogFacet: String, CaseIterable, Codable, Hashable {
 struct CatalogFilterChip: Identifiable, Hashable {
     let facet: CatalogFacet
     /// The underlying value (genre name, decade start year as string,
-    /// watch-status raw value, "hdr"/"dolby_vision"). `nil` is never used —
-    /// every chip removes exactly one value.
+    /// watch-status raw value, "hdr"/"dolby_vision").
     let value: String
     let label: String
     var id: String { "\(facet.rawValue):\(value)" }
@@ -254,6 +253,20 @@ struct CatalogFilterState: Equatable, Codable, Hashable {
 
     /// Reset filter facets and matching mode to defaults (keeps sort/order
     /// and namePrefix).
+    func selectingSort(_ key: CatalogSortKey) -> Self {
+        var next = self
+        next.order = sort == key ? effectiveOrder.flipped : nil
+        next.sort = key
+        return next
+    }
+
+    func clearingFilters() -> Self {
+        var next = self
+        next.resetFilters()
+        next.namePrefix = nil
+        return next
+    }
+
     mutating func resetFilters() {
         let currentSort = sort
         let currentOrder = order

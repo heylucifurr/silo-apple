@@ -26,18 +26,21 @@ enum ArtworkRetryPolicy {
         .dataNotAllowed,
     ]
 
-    /// The wait before the next attempt after `failedAttempts` consecutive
-    /// failures ending in `error`, or nil when the load should stay failed.
-    static func delay(afterFailure error: Error, failedAttempts: Int) -> Duration? {
-        guard isRetryable(error), delays.indices.contains(failedAttempts - 1) else { return nil }
-        return delays[failedAttempts - 1]
-    }
-
     /// Whether the app becoming active should start a fresh load: the
     /// current load failed on a retryable error and loading is allowed.
     static func retriesOnActivation(after error: Error?, loadingEnabled: Bool) -> Bool {
         guard loadingEnabled, let error else { return false }
         return isRetryable(error)
+    }
+
+    /// Whether a failed load means the server has no image at this URL, so
+    /// a screen that would rather show something else can stop asking for
+    /// it this session. Only 404 and 410: a 401, 403, or 429 can pass once
+    /// the session or the rate limit recovers.
+    static func isKnownMissing(_ error: Error) -> Bool {
+        guard case let ImagePipeline.Error.dataLoadingFailed(underlying) = error,
+              case let DataLoader.Error.statusCodeUnacceptable(status) = underlying else { return false }
+        return status == 404 || status == 410
     }
 
     static func isRetryable(_ error: Error) -> Bool {
@@ -62,7 +65,8 @@ struct ArtworkRetryBackoff: Equatable {
     mutating func delay(afterFailure error: Error) -> Duration? {
         guard ArtworkRetryPolicy.isRetryable(error) else { return nil }
         failedAttempts += 1
-        return ArtworkRetryPolicy.delay(afterFailure: error, failedAttempts: failedAttempts)
+        let delays = ArtworkRetryPolicy.delays
+        return failedAttempts <= delays.count ? delays[failedAttempts - 1] : nil
     }
 
     /// After a successful load, a new URL, or the app becoming active.

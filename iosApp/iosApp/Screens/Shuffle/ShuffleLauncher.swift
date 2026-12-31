@@ -26,18 +26,22 @@ final class ShuffleLauncher {
     private(set) var isStarting = false
     var failureMessage: LocalizedStringResource?
 
-    private let api: WeFlixAPI
-
-    init(api: WeFlixAPI = .shared) {
-        self.api = api
-    }
+    private let api = WeFlixAPI.shared
 
     func start(_ scope: ShuffleScopeRequest, router: AppRouter) {
         guard !isStarting else { return }
         isStarting = true
+        let token = api.ownerSnapshot
         Task { @MainActor in
             defer { isStarting = false }
             do {
+                let feature = ShuffleFeatureStore.shared
+                if feature.capability == nil { await feature.refresh() }
+                guard token == api.ownerSnapshot else { return }
+                guard feature.capability?.supports(scope.kind) == true else {
+                    failureMessage = .shuffleFailed
+                    return
+                }
                 let shuffle = try await api.createShuffle(scope: scope)
                 router.presentShuffle(shuffle)
             } catch {

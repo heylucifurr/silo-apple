@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The Mac's grouped sidebar: Home, then collapsible Libraries, Discover, and
@@ -10,6 +9,10 @@ struct MacSidebar: View {
     let onSelect: (MainTabDestinationID) -> Void
 
     @Environment(AppRouter.self) private var router
+    @Environment(\.openSettings) private var openSettings
+    /// Width of the WeFlix logo pinned above the sidebar rows.
+    private static let wordmarkWidth: CGFloat = 84
+
     /// Shared session cache, so the avatar never flashes its fallback.
     private let profileStore = CurrentProfileStore.shared
 
@@ -48,29 +51,22 @@ struct MacSidebar: View {
         .listStyle(.sidebar)
         .focused($isListFocused)
         .scrollBounceBehavior(.basedOnSize)
-        .scrollContentBackground(.hidden)
-        .background(Color.weFlixSidebarCanvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            WeFlixWordmarkView(width: WeFlixTheme.macSidebarWordmarkWidth)
+            WeFlixWordmarkView(width: Self.wordmarkWidth)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, WeFlixTheme.padding)
                 .padding(.vertical, WeFlixTheme.spacing)
-                // Opaque, so rows scrolling underneath do not show through.
-                .background(Color.weFlixSidebarCanvas)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ProfileAvatarMenu(
                 profile: profileStore.profile,
-                showsName: true,
-                onOpenSettings: { router.navigate(to: .settings) },
-                onOpenDownloads: { onSelect(.app(.downloads)) },
-                onSwitchProfile: { router.switchProfile() },
+                onOpenSettings: { openSettings() },
+                onOpenRequests: { onSelect(.app(.requests)) },
                 onSignOut: { router.signOutAndReset() }
             )
             .menuIndicator(.hidden)
             .padding(.horizontal, WeFlixTheme.padding)
             .padding(.vertical, WeFlixTheme.smallPadding)
-            .background(Color.weFlixSidebarCanvas)
             .overlay(alignment: .top) {
                 Divider().overlay(Color.weFlixDivider)
             }
@@ -153,4 +149,3 @@ private struct MacSidebarRow: View {
         menuIcon(isSelected ? destination.selectedIcon : destination.icon)
     }
 }
-#endif

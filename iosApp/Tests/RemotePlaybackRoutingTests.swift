@@ -1,4 +1,6 @@
 #if os(iOS)
+import SwiftUI
+import UIKit
 import XCTest
 @testable import WeFlix
 
@@ -152,9 +154,7 @@ final class RemotePlaybackRoutingTests: XCTestCase {
 
     // MARK: - Engaged predicate
 
-    /// The mode button, mini-bar, and routing all read one predicate. A
-    /// fresh client has nothing engaged, and the predicate is what the
-    /// legacy per-site `hasActiveSession` checks were replaced with.
+    /// The mode button, mini-bar, and routing all read one predicate.
     func testFreshClientIsNotEngagedAndLaunchOnEngagedTVDeclines() async {
         let client = WeFlixControlClient()
         XCTAssertFalse(client.remotePlaybackEngaged)
@@ -164,6 +164,188 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         ))
         XCTAssertFalse(taken, "no TV engaged ⇒ the caller may play locally")
         XCTAssertFalse(client.isShowingRemoteControl)
+    }
+
+    // MARK: - Remote presentation continuity across rotation & folds
+
+    func testRemotePresentationCoversWindowStablyAcrossEveryDuoPose() {
+        // Every iPhone Duo pose resolves to full-window coverage so rotating
+        // Portrait <-> Landscape or folding Closed <-> Open never dismisses a
+        // sheet to reopen a full-screen cover.
+        XCTAssertTrue(WeFlixControlRemotePresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: true,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ), "Closed Duo")
+        XCTAssertTrue(WeFlixControlRemotePresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: false,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ), "Open Duo Portrait")
+        XCTAssertTrue(WeFlixControlRemotePresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: true,
+            hasStatusColumn: true,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ), "Open Duo Landscape")
+
+        // Regular iPhone (including Plus/Pro Max landscape, which is regular x compact)
+        // stays in a native sheet across both orientations.
+        XCTAssertFalse(WeFlixControlRemotePresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: false,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ), "Regular iPhone Portrait")
+        XCTAssertFalse(WeFlixControlRemotePresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: false,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .compact
+        ), "Pro Max Landscape")
+
+        // iPad stays in a native sheet in every orientation.
+        XCTAssertFalse(WeFlixControlRemotePresentation.coversWindow(
+            isPhoneIdiom: false,
+            presentsDetailFullWindow: true,
+            hasStatusColumn: false,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ), "iPad Landscape")
+    }
+
+    func testRemotePresentationLatchesActiveModeWhileOpen() {
+        // Once presented as full-screen cover, even a transient trait flicker
+        // during rotation cannot switch back to a sheet.
+        XCTAssertTrue(WeFlixControlRemotePresentation.effectiveCoversWindow(
+            isPresented: true,
+            liveCoversWindow: false,
+            latchedCoversWindow: true
+        ))
+        // Once presented as a sheet, a transient cover signal cannot dismiss it.
+        XCTAssertFalse(WeFlixControlRemotePresentation.effectiveCoversWindow(
+            isPresented: true,
+            liveCoversWindow: true,
+            latchedCoversWindow: false
+        ))
+        // When dismissed, live mode takes effect for the next presentation.
+        XCTAssertTrue(WeFlixControlRemotePresentation.effectiveCoversWindow(
+            isPresented: false,
+            liveCoversWindow: true,
+            latchedCoversWindow: false
+        ))
+    }
+
+    func testSwipeBackDismissalIgnoresInteractiveSliderTouches() {
+        let card = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        let container = UIView(frame: card.bounds)
+        let slider = UISlider(frame: CGRect(x: 20, y: 300, width: 360, height: 32))
+        let thumbChild = UIView(frame: CGRect(x: 100, y: 0, width: 28, height: 28))
+        let artworkView = UIView(frame: CGRect(x: 40, y: 40, width: 200, height: 200))
+        slider.addSubview(thumbChild)
+        container.addSubview(slider)
+        container.addSubview(artworkView)
+        card.addSubview(container)
+
+        XCTAssertTrue(
+            DetailSwipeBackCoordinator.isInteractiveSliderTouch(slider, within: card),
+            "Direct slider touches must stay with the slider"
+        )
+        XCTAssertTrue(
+            DetailSwipeBackCoordinator.isInteractiveSliderTouch(thumbChild, within: card),
+            "Internal slider thumb/track subview touches must stay with the slider"
+        )
+        XCTAssertFalse(
+            DetailSwipeBackCoordinator.isInteractiveSliderTouch(artworkView, within: card),
+            "Non-slider areas allow pull-down and swipe-away dismissal"
+        )
+        XCTAssertFalse(
+            DetailSwipeBackCoordinator.isInteractiveSliderTouch(card, within: card),
+            "Root card touches allow dismissal"
+        )
+    }
+
+    func testRemoteFullScreenCoverInstallsInteractiveSwipeAndPullDismissal() {
+        let controller = WeFlixControlClient()
+        let activeScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+
+        let window: UIWindow
+        if let activeScene {
+            window = UIWindow(windowScene: activeScene)
+        } else {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
+        }
+        window.windowLevel = .alert + 2
+
+        let presenter = UIViewController()
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+
+        let remoteHost = UIHostingController(rootView: WeFlixControlRemoteView(controller: controller))
+        remoteHost.modalPresentationStyle = .fullScreen
+        presenter.present(remoteHost, animated: false)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+
+        let presentedView = remoteHost.presentationController?.presentedView ?? remoteHost.view
+        let panRecognizers = (presentedView?.gestureRecognizers ?? []).compactMap { $0 as? UIPanGestureRecognizer }
+        let swipeBackPan = panRecognizers.first { $0.delegate is DetailSwipeBackCoordinator }
+        XCTAssertNotNil(
+            swipeBackPan,
+            "Full-screen remote cover should install DetailSwipeBackCoordinator pan gesture for pull-down and swipe-away dismissal"
+        )
+
+        presenter.dismiss(animated: false)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    func testRemoteNextUpUsesBothOfferIDsRegardlessOfReceiverOrder() throws {
+        let keep = WeFlixControlContextAction(id: "stay-1", name: "keep_watching")
+        let play = WeFlixControlContextAction(id: "advance-2", name: "play_next", remainingSeconds: 2)
+        let prompt = try XCTUnwrap(RemoteNextUp(actions: [keep, play], title: "  Finale  "))
+        XCTAssertEqual(prompt.title, "Finale")
+        XCTAssertEqual(prompt.seconds, 2)
+        XCTAssertEqual(prompt.play, WeFlixControlCommand(name: .contextAction, value: play.id))
+        XCTAssertEqual(prompt.keepWatching, WeFlixControlCommand(name: .contextAction, value: keep.id))
+
+        // A known next title alone must not restore a dismissed offer.
+        XCTAssertNil(RemoteNextUp(actions: [keep], title: "Finale"))
+        XCTAssertNil(RemoteNextUp(actions: [.init(id: "skip", name: "skip_credits")], title: "Finale"))
+    }
+
+    func testRemoteNextUpAllowsManualPlayWithoutTitleOrKeepWatching() throws {
+        for seconds in [nil, 0, -1] as [Int?] {
+            let play = WeFlixControlContextAction(id: "advance", name: "play_next", remainingSeconds: seconds)
+            let prompt = try XCTUnwrap(RemoteNextUp(actions: [play], title: "  "))
+            XCTAssertNil(prompt.title)
+            XCTAssertNil(prompt.seconds)
+            XCTAssertNil(prompt.keepWatching)
+        }
+    }
+
+    func testRemoteNowPlayingSplitsOnlyOnALandscapePhone() {
+        // Layout split predicate: portrait stays stacked; open Duo landscape,
+        // closed Duo landscape, and regular iPhone landscape split cleanly on
+        // phone idioms while iPad stays stacked at every size.
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 669, height: 951), isPhoneIdiom: true), "Open Duo Portrait")
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 384, height: 678), isPhoneIdiom: true), "Closed Duo Portrait")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 869, height: 669), isPhoneIdiom: true), "Open Duo Landscape")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 596, height: 466), isPhoneIdiom: true), "Closed Duo Landscape")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 514, height: 466), isPhoneIdiom: true), "Closed Duo Landscape inside side column")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 734, height: 372), isPhoneIdiom: true), "Regular iPhone Landscape")
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 869, height: 669), isPhoneIdiom: false), "iPad Landscape stays stacked")
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 734, height: 372), isPhoneIdiom: false), "iPad compact landscape stays stacked")
     }
 }
 

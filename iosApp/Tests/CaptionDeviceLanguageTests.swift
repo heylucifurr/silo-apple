@@ -24,7 +24,7 @@ final class CaptionDeviceLanguageTests: XCTestCase {
 
     /// WeFlix's own value hides the device's list: read the global list, or
     /// the one recorded before WeFlix wrote when the global one is unreadable.
-    func testFallbackIgnoresSilosAppLanguage() {
+    func testFallbackIgnoresWeFlixsAppLanguage() {
         defaults.set(["fr-CA", "en-US"], forKey: "appLanguage.deviceList.v1")
         defaults.set(Data(#"{"applied":"is"}"#.utf8), forKey: "appLanguage.ledger.v1")
         defaults.set(["is"], forKey: "AppleLanguages")
@@ -35,7 +35,7 @@ final class CaptionDeviceLanguageTests: XCTestCase {
 
     /// Over a per-app language the user chose, that choice still counts, as
     /// it did then, even with an older record left by an earlier override.
-    func testFallbackKeepsTheUsersAppLanguageUnderSilos() {
+    func testFallbackKeepsTheUsersAppLanguageUnderWeFlixs() {
         defaults.set(["fr", "en-US"], forKey: "appLanguage.deviceList.v1")
         defaults.set(Data(#"{"applied":"is","baseline":["en"]}"#.utf8), forKey: "appLanguage.ledger.v1")
         defaults.set(["is"], forKey: "AppleLanguages")
@@ -45,7 +45,7 @@ final class CaptionDeviceLanguageTests: XCTestCase {
 
     /// WeFlix's first write keeps the list the device resolved before it.
     @MainActor
-    func testSilosWriteRecordsTheDeviceListFirst() {
+    func testWeFlixsWriteRecordsTheDeviceListFirst() {
         defaults.removeObject(forKey: "appLanguage.ledger.v1")
         defaults.removeObject(forKey: "AppleLanguages")
         let before = Locale.preferredLanguages

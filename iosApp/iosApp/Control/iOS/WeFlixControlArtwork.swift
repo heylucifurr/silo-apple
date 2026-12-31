@@ -9,15 +9,17 @@ import SwiftUI
 final class WeFlixControlArtworkResolver {
     private(set) var posterSlot: WeFlixControlArtworkSlot?
     private(set) var backdropSlot: WeFlixControlArtworkSlot?
-    /// 2:3 artwork for small tiles. An episode's own poster is its 16:9 still,
+    /// 2:3 artwork for small tiles and the remote. An episode's own poster is its 16:9 still,
     /// so episodes use the series poster when one is available.
     private(set) var tilePosterSlot: WeFlixControlArtworkSlot?
     var posterURL: String? { posterSlot?.url }
     var backdropURL: String? { backdropSlot?.url }
     var tilePosterURL: String? { tilePosterSlot?.url }
-    /// Natural display aspect ratio for `posterURL ?? backdropURL` (2:3 for
+    /// Natural display aspect ratio of `posterSlot`/`backdropSlot` (2:3 for
     /// movie posters, 16:9 for episode stills and backdrop fallbacks).
     private(set) var posterAspectRatio: Double = 2.0 / 3.0
+    /// The item the artwork belongs to.
+    private(set) var detail: ItemDetail?
     /// The `contentId` whose `posterSlot`/`backdropSlot`/`tilePosterSlot` are
     /// currently loaded (updated as soon as item detail resolves, before the
     /// optional series-poster upgrade finishes).
@@ -56,6 +58,7 @@ final class WeFlixControlArtworkResolver {
             backdropSlot = nil
             tilePosterSlot = nil
             posterAspectRatio = 2.0 / 3.0
+            self.detail = nil
             artworkContentId = nil
             resolvedContentId = nil
             return
@@ -71,6 +74,7 @@ final class WeFlixControlArtworkResolver {
             backdropSlot = nil
             tilePosterSlot = nil
             posterAspectRatio = 2.0 / 3.0
+            self.detail = nil
             artworkContentId = nil
             resolvedContentId = nil
             do {
@@ -82,55 +86,105 @@ final class WeFlixControlArtworkResolver {
             }
         }
         guard isStillCurrent() else { return }
-        let seed = WeFlixControlPendingLaunch.MetadataSeed.from(detail)
+        let isEpisode = WeFlixMediaType.isEpisode(detail.type)
+        let cachedSeries: ItemDetail? = if isEpisode, let seriesId = detail.seriesId, !seriesId.isEmpty {
+            ResponseCache.shared.get(CacheKey.itemDetail(seriesId))
+        } else {
+            nil
+        }
+        let seed = WeFlixControlPendingLaunch.MetadataSeed.from(
+            detail,
+            seriesPosterURL: cachedSeries?.posterUrl,
+            seriesBackdropURL: cachedSeries?.backdropUrl
+        )
         resolvedContentId = nil
         posterSlot = seed.posterSlot
         backdropSlot = seed.backdropSlot
         tilePosterSlot = seed.tilePosterSlot
         posterAspectRatio = seed.posterAspectRatio
+        self.detail = detail
         artworkContentId = contentId
 
-        let seriesPoster = await seriesPosterURL(for: detail, isCurrent: isStillCurrent)
-        // Marked resolved only once the series lookup finishes, so an
-        // interrupted lookup runs again when the task restarts.
-        guard isStillCurrent() else { return }
-        if let seriesPoster {
-            let isEpisode = WeFlixMediaType.isEpisode(detail.type)
-            let watchState: EpisodeWatchState? = isEpisode
-                ? EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
-                : nil
-            tilePosterSlot = WeFlixControlArtworkSlot(
-                url: seriesPoster,
-                isEpisode: isEpisode,
-                watchState: watchState,
-                isEpisodeStill: false
-            )
+        let needsSeriesPoster = isEpisode
+            && detail.seriesPosterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+            && cachedSeries?.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+        let needsSeriesBackdrop = isEpisode && seed.backdropSlot?.isEpisodeStill != false
+        if cachedSeries == nil, needsSeriesPoster || needsSeriesBackdrop {
+            switch await fetchSeriesDetail(for: detail, isCurrent: isStillCurrent) {
+            case .loaded(let series):
+                // Marked resolved only once the series lookup finishes, so an
+                // interrupted lookup runs again when the task restarts.
+                guard isStillCurrent() else { return }
+                let watchState = EpisodeWatchState(
+                    detail.userData,
+                    playedOverride: detail.userData?.played ?? detail.userState?.played
+                )
+                if needsSeriesPoster,
+                   let seriesPoster = series.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !seriesPoster.isEmpty {
+                    tilePosterSlot = WeFlixControlArtworkSlot(
+                        url: seriesPoster,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                }
+                if needsSeriesBackdrop,
+                   let seriesBackdrop = series.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !seriesBackdrop.isEmpty {
+                    backdropSlot = WeFlixControlArtworkSlot(
+                        url: seriesBackdrop,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                    posterAspectRatio = 16.0 / 9.0
+                }
+            case .invalidated:
+                // Leave `resolvedContentId` unset so a subsequent resolve re-reads
+                // fresh series artwork rather than locking onto pre-invalidation data.
+                return
+            case .unavailable:
+                break
+            }
         }
+        guard isStillCurrent() else { return }
         resolvedContentId = contentId
     }
 
-    private func seriesPosterURL(
+    private enum SeriesDetailFetchResult {
+        case loaded(ItemDetail)
+        case invalidated
+        case unavailable
+    }
+
+    private func fetchSeriesDetail(
         for detail: ItemDetail,
         isCurrent: () -> Bool
-    ) async -> String? {
-        guard WeFlixMediaType.isEpisode(detail.type) else { return nil }
-        if let poster = detail.seriesPosterUrl, !poster.isEmpty { return poster }
-        guard let seriesId = detail.seriesId, !seriesId.isEmpty else { return nil }
+    ) async -> SeriesDetailFetchResult {
+        guard let seriesId = detail.seriesId, !seriesId.isEmpty else { return .unavailable }
         let key = CacheKey.itemDetail(seriesId)
-        let series: ItemDetail
-        if let cached: ItemDetail = ResponseCache.shared.get(key) {
-            series = cached
-        } else {
+        for _ in 0..<2 {
+            if let cached: ItemDetail = ResponseCache.shared.get(key) {
+                return .loaded(cached)
+            }
             let writeToken = ResponseCache.shared.writeToken
-            guard let fetched = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId),
-                  isCurrent() else {
-                return nil
+            let invalidationToken = ResponseCache.shared.invalidationToken(for: key)
+            guard let fetched = try? await MetadataRequestPool.shared.itemDetail(
+                contentId: seriesId,
+                freshnessDiscriminator: "remote-series:\(invalidationToken)"
+            ), isCurrent() else {
+                return .unavailable
+            }
+            if ResponseCache.shared.wasInvalidated(key, after: writeToken) {
+                // Retry once with the post-invalidation token so the active
+                // episode gets fresh series artwork instead of stalling stale.
+                continue
             }
             ResponseCache.shared.set(fetched, for: key, fetchedAt: writeToken)
-            series = fetched
+            return .loaded(fetched)
         }
-        guard let poster = series.posterUrl, !poster.isEmpty else { return nil }
-        return poster
+        return .invalidated
     }
 }
 
@@ -168,26 +222,13 @@ struct WeFlixControlArtworkBackground: View {
         .ignoresSafeArea()
     }
 
-    @ViewBuilder
     private var ambientGlow: some View {
-        if reduceMotion {
-            RadialGradient(
-                colors: [Color.weFlixPrimary.opacity(0.16), .clear],
-                center: .top,
-                startRadius: 20,
-                endRadius: 420
-            )
-        } else {
-            TimelineView(.animation) { context in
-                let pulse = 0.5 + 0.5 * sin(context.date.timeIntervalSinceReferenceDate * 2.2)
-                RadialGradient(
-                    colors: [Color.weFlixPrimary.opacity(0.12 + 0.12 * pulse), .clear],
-                    center: .top,
-                    startRadius: 20,
-                    endRadius: 420
-                )
-            }
-        }
+        RadialGradient(
+            colors: [Color.weFlixPrimary.opacity(0.16), .clear],
+            center: .top,
+            startRadius: 20,
+            endRadius: 420
+        )
     }
 }
 #endif

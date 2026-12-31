@@ -18,7 +18,7 @@ import Synchronization
 /// overlay result only when the redirect lands on HTTPS and answers identity.
 enum ServerDiscoveryProtocol {
     static let serviceType = "_weflix._tcp"
-    /// The advertisement this client browsed for before the rename. Silo
+    /// The advertisement this client browsed for before the rename. WeFlix
     /// servers running an older release still publish it, so discovery keeps
     /// listening for it and finds either generation of server.
     static let legacyServiceType = "_silo._tcp"

@@ -23,6 +23,10 @@ struct WatchPartySelectedItem: Equatable, Sendable {
     let backdropUrl: String?
     let backdropThumbhash: String?
     let backdropIsEpisodeStill: Bool?
+    /// Artwork already on screen, shown while `backdropUrl` loads: on Apple
+    /// TV 4K the room's file is larger than the one a page drew before. A
+    /// preview names its series' backdrop here, never an episode's still.
+    private(set) var standInBackdropUrl: String?
     var episodeWatchState: EpisodeWatchState?
     let year: Int?
     let runtimeMinutes: Int?
@@ -81,7 +85,7 @@ struct WatchPartySelectedItem: Equatable, Sendable {
          suggestionSubtitle: String? = nil, posterUrl: String?, posterThumbhash: String? = nil, backdropUrl: String?, backdropThumbhash: String? = nil,
          year: Int? = nil, runtimeMinutes: Int? = nil, overview: String? = nil,
          posterIsEpisodeStill: Bool? = nil, backdropIsEpisodeStill: Bool? = nil,
-         episodeWatchState: EpisodeWatchState? = nil) {
+         standInBackdropUrl: String? = nil, episodeWatchState: EpisodeWatchState? = nil) {
         self.contentId = contentId
         self.type = type
         self.title = title
@@ -93,12 +97,21 @@ struct WatchPartySelectedItem: Equatable, Sendable {
         self.backdropUrl = backdropUrl
         self.backdropThumbhash = backdropThumbhash
         self.backdropIsEpisodeStill = backdropIsEpisodeStill
+        self.standInBackdropUrl = standInBackdropUrl
         self.episodeWatchState = WeFlixMediaType.isEpisode(type) ? (episodeWatchState ?? EpisodeWatchState(played: false)) : nil
         self.year = year
         self.runtimeMinutes = runtimeMinutes
         contentRating = nil
         qualityChips = []
         self.overview = overview
+    }
+
+    mutating func keepBackdrop(of preview: WatchPartySelectedItem) {
+        guard preview.contentId == contentId else { return }
+        // Spoiler protection blurs what `backdropIsEpisodeStill` describes, so
+        // an episode's still can't stand in for artwork that isn't one.
+        let isProtectedAlike = episodeWatchState == nil || preview.backdropIsEpisodeStill == backdropIsEpisodeStill
+        standInBackdropUrl = isProtectedAlike ? preview.backdropUrl : preview.standInBackdropUrl
     }
 
     func hidesPoster(with spoilers: EpisodeSpoilerSettings) -> Bool {
@@ -199,7 +212,146 @@ enum WatchPartyPrimaryAction: Equatable, Sendable {
     case none
 }
 
+/// A fresh picker is authoritative for both shelves. A server without
+/// shared history cannot confirm disappearance of a shared card.
+struct WatchPartyVisibilityChange: Equatable {
+    let id: String
+    let personal: Bool
+    let hidden: Bool
+
+    var message: WatchPartyClientMessage {
+        WatchPartyClientMessage(type: personal ? "hide_personal" : "hide_together", contentId: id, hidden: hidden)
+    }
+
+    func matches(_ picker: WatchPartyPicker) -> Bool {
+        if personal { return (picker.hiddenPersonal?.contains(id) == true) == hidden }
+        guard let shared = picker.sharedHistory else { return false }
+        return shared.contains(where: { $0.id == id }) != hidden
+    }
+}
+
+/// The initial read owns the request from before the socket write. Signals
+/// during the write or a read schedule one follow-up if that read is stale.
+struct WatchPartyPickerRead {
+    enum Next { case confirmed, retry, waiting }
+
+    let requestId: String
+    let scope: WatchPartyMemberHistory.Scope
+    let change: WatchPartyVisibilityChange
+    private(set) var isChecking = true
+    private var checkAgain = false
+
+    init(requestId: String, scope: WatchPartyMemberHistory.Scope, change: WatchPartyVisibilityChange) {
+        self.requestId = requestId
+        self.scope = scope
+        self.change = change
+    }
+
+    /// True only when the caller should start a new reader.
+    mutating func requestRetry(in current: WatchPartyMemberHistory.Scope?, after completed: String?) -> Bool {
+        guard current == scope, completed == nil || completed == requestId else { return false }
+        guard !isChecking else {
+            checkAgain = true
+            return false
+        }
+        isChecking = true
+        return true
+    }
+
+    mutating func didRead(_ picker: WatchPartyPicker?) -> Next {
+        if let picker, change.matches(picker) { return .confirmed }
+        if checkAgain {
+            checkAgain = false
+            return .retry
+        }
+        isChecking = false
+        return .waiting
+    }
+}
+
+/// A cancellation and the next staged lobby can arrive in either
+/// order. A receipt timeout says nothing about when the lobby will arrive.
+struct WatchPartyTitleChange {
+    enum State { case awaitingResult, awaitingLobby, ready, cancelled }
+
+    let requestId: String
+    let roomId: String
+    let transitionId: String
+    let revision: Int64
+    let contentId: String
+    private(set) var state = State.awaitingResult
+
+    mutating func update(_ room: WatchPartyRoom, outcome: WatchPartyControlReceipt.Outcome? = nil) {
+        guard state != .cancelled, room.roomId == roomId, room.selfCanManageRoom,
+              room.selectionMode == .hostPick, room.selectedContentId == contentId else {
+            state = .cancelled
+            return
+        }
+        switch outcome {
+        case .dropped, .rejected:
+            state = .cancelled
+            return
+        case .accepted, .unconfirmed:
+            state = .awaitingLobby
+        case nil: break
+        }
+        if room.phase == .lobby, !room.preparationPending, room.selectionRevision - 1 == revision {
+            if state == .awaitingLobby { state = .ready }
+        } else if room.phase != .playing || room.selectionRevision != revision || room.upNext?.transitionId != transitionId {
+            state = .cancelled
+        }
+    }
+}
+
+/// Each picker screen owns one read. A returned season can keep its result
+/// while a confirmation reads a single episode in the same room.
+struct WatchPartyMemberHistory {
+    struct Scope: Equatable {
+        let engagement: UUID
+        let owner: CredentialOwnerSnapshot
+        let selection: UUID
+        let roomId: String
+    }
+
+    struct Query: Equatable {
+        let scope: Scope
+        let contentIds: [String]
+    }
+
+    private var query: Query?
+    private var pending: UUID?
+    private var result: WatchPartyMemberState?
+    var isLoading: Bool { pending != nil }
+
+    func value(for current: Query?) -> WatchPartyMemberState? {
+        current == query ? result : nil
+    }
+
+    mutating func begin(_ next: Query?) -> UUID {
+        let id = UUID()
+        if query != next { result = nil }
+        query = next
+        pending = next == nil ? nil : id
+        return id
+    }
+
+    mutating func finish(_ value: WatchPartyMemberState?, request: UUID, current: Query?) {
+        guard pending == request else { return }
+        pending = nil
+        result = current == query ? value : nil
+    }
+}
+
 enum WatchPartyLobbyPolicy {
+    /// Revoke any displayed grant, including a play/pause grant from an older client.
+    static func toggledGuestPolicy(for room: WatchPartyRoom) -> WatchPartyGuestControlPolicy {
+        room.guestControlPolicy == .hostOnly && !room.guestsCanSeek ? .guestPlayPause : .hostOnly
+    }
+
+    static func canResume(_ type: String) -> Bool {
+        WeFlixMediaType.isMovieLibrary(type) || WeFlixMediaType.isEpisode(type)
+    }
+
     /// Include the deployment path: two WeFlix servers may share a public origin.
     static func sameServer(_ lhs: String, _ rhs: String) -> Bool {
         guard let left = authority(lhs), let right = authority(rhs) else { return false }

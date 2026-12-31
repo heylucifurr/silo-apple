@@ -16,6 +16,9 @@ struct PINEntryView: View {
 
     @State private var pin: String = ""
     @FocusState private var focusedPadKey: String?
+    #if os(macOS)
+    @FocusState private var isMacKeySinkFocused: Bool
+    #endif
     @Environment(\.dismiss) private var dismiss
 
     private let maxDigits = ProfilePIN.length
@@ -52,16 +55,48 @@ struct PINEntryView: View {
                 ScrollView { phoneBody(compact: true) }
             }
                 #if os(iOS)
+                .marqueeDisplayCentered(maxContentWidth: 440, horizontalPadding: 24)
                 .marqueeSwipeBack(isVerifying ? nil : cancel)
                 #endif
             #endif
         }
-        .onChange(of: errorCount) { _, _ in pin = "" }
+        #if os(macOS)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isMacKeySinkFocused)
+        .task {
+            await Task.yield()
+            isMacKeySinkFocused = true
+        }
+        .onKeyPress(phases: .down) { press in
+            if press.key == .escape {
+                cancel()
+                return .handled
+            }
+            if press.key == .delete {
+                deleteDigit()
+                return .handled
+            }
+            if press.characters.count == 1, let ch = press.characters.first, ch.isASCII, ch.isNumber {
+                appendDigit(String(ch))
+                return .handled
+            }
+            return .ignored
+        }
+        #endif
+        .onChange(of: errorCount) { _, _ in
+            pin = ""
+            #if os(macOS)
+            isMacKeySinkFocused = true
+            #endif
+        }
     }
 
     #if !os(tvOS)
     private func phoneBody(compact: Bool) -> some View {
         VStack(spacing: 0) {
+            // On iPhone and iPad the host's toolbar has the Back button.
+            #if os(macOS)
             HStack {
                 MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack), action: cancel)
                     .disabled(isVerifying)
@@ -69,6 +104,7 @@ struct PINEntryView: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 6)
+            #endif
 
             Spacer(minLength: compact ? 8 : 12)
 
@@ -86,7 +122,7 @@ struct PINEntryView: View {
 
             if !compact {
                 Text(.pinForgot)
-                    .font(.system(size: 13))
+                    .weFlixScaledFont(size: 13, relativeTo: .footnote)
                     .foregroundStyle(Color.weFlixOnSurface.opacity(0.4))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
@@ -137,7 +173,7 @@ struct PINEntryView: View {
             .padding(.bottom, 8)
 
             Text(profile.name)
-                .font(.system(size: nameFont, weight: .bold))
+                .weFlixScaledFont(size: nameFont, weight: .bold, relativeTo: .title2)
                 .foregroundStyle(Color.weFlixOnSurface)
                 .lineLimit(1)
         }
@@ -149,8 +185,8 @@ struct PINEntryView: View {
     private var statusLine: some View {
         if let errorMessage {
             Text(errorMessage)
-                .font(.system(size: statusFont))
-                .foregroundStyle(Color(hex: "#FF6961"))
+                .weFlixScaledFont(size: statusFont, relativeTo: .subheadline)
+                .foregroundStyle(Color.weFlixErrorInk)
                 .multilineTextAlignment(.center)
                 // The lockout message can wrap; the status line grows for it.
                 .fixedSize(horizontal: false, vertical: true)
@@ -160,7 +196,7 @@ struct PINEntryView: View {
             ProgressView()
         } else {
             Text(.pinPrompt)
-                .font(.system(size: statusFont))
+                .weFlixScaledFont(size: statusFont, relativeTo: .subheadline)
                 .foregroundStyle(Color.weFlixOnSurface.opacity(0.62))
         }
     }
@@ -180,7 +216,7 @@ struct PINEntryView: View {
     }
 
     private var dotColor: Color {
-        errorMessage != nil && pin.isEmpty ? Color(hex: "#FF6961") : Color.weFlixOnSurface
+        errorMessage != nil && pin.isEmpty ? Color.weFlixErrorInk : Color.weFlixOnSurface
     }
 
     private func numberPad(verticalSpacing: CGFloat) -> some View {
@@ -337,17 +373,8 @@ private struct NumberPadButtonStyle: ButtonStyle {
     let isFocused: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        NumberPadButtonBody(configuration: configuration, isFocused: isFocused)
-    }
-}
-
-private struct NumberPadButtonBody: View {
-    let configuration: ButtonStyle.Configuration
-    let isFocused: Bool
-
-    var body: some View {
         configuration.label
-            .foregroundColor(isFocused ? .weFlixBackground : .weFlixOnSurface)
+            .foregroundStyle(isFocused ? Color.weFlixBackground : Color.weFlixOnSurface)
             .frame(width: NumberPadButton.size, height: NumberPadButton.size)
             .background(background)
             .overlay(border)
